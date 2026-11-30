@@ -7,16 +7,15 @@ import { RichTextEditor, RichTextView, htmlKosong } from './RichTextEditor'
 // Editor/penampil bagian kurikulum berbentuk TABEL (+ isi teks Word-like).
 // Disimpan sebagai JSON di kolom `konten` (tanpa migrasi).
 //
-//  A. STRUKTUR (tipe:'struktur') — tabel TERPISAH per jenjang:
-//     SD, SMP, SMA, Boarding SMP, Boarding SMA (bertumpuk, tidak menyamping).
-//     Mengikuti Permendikdasmen No. 13 Tahun 2025 (Lampiran II). Tiap mata
-//     pelajaran diisi ALOKASI PER MINGGU untuk Intrakurikuler + Kokurikuler
-//     (Projek Penguatan Profil Pelajar Pancasila). Alokasi PER TAHUN muncul
-//     OTOMATIS = JP/minggu × minggu efektif (diatur per jenjang; default 36,
-//     kelas VI/IX umumnya 32). Total JP/tahun = Intra + Koku. Baris
-//     dikelompokkan Mapel Wajib / Islam Plus / Pilihan / Muatan Lokal, dengan
-//     subtotal per kelompok & total keseluruhan otomatis.
-//     { v:3, jenjang:[...], tabel:{ '<jenjang>':{ minggu:36, mapel:[{nama,kelompok,intra,koku}] } }, teks:'<html>' }
+//  A. STRUKTUR (tipe:'struktur') — tabel PER FASE, gaya Permendikdasmen 13/2025.
+//     Tiap jenjang (SD/SMP/SMA/Boarding) dipecah per FASE sesuai kelasnya:
+//       SD → Fase A (I–II), B (III–IV), C (V–VI); SMP → Fase D (VII–IX);
+//       SMA → Fase E (X), F (XI–XII). Tiap fase = satu tabel bergaya Lampiran II:
+//       baris mapel dikelompokkan Wajib / Islam Plus / Pilihan / Muatan Lokal.
+//     Alokasi diisi PER MINGGU (Intrakurikuler + Kokurikuler/Projek P5); alokasi
+//     PER TAHUN muncul OTOMATIS = JP/minggu × minggu efektif (diatur per fase;
+//     default 36, kelas VI/IX/XII umumnya 32). Subtotal kelompok & total otomatis.
+//     { v:4, jenjang:[...], tabel:{ '<jenjang>':{ '<fase>':{ minggu:36, mapel:[{nama,kelompok,intra,koku}] } } }, teks:'<html>' }
 //     (intra/koku = JP per MINGGU)
 //
 //  B. BEBAN BELAJAR (tipe:'beban') — tabel beban belajar + isi teks.
@@ -33,6 +32,17 @@ export const JENJANG_KELAS = {
   'Boarding SMA': ['X', 'XI', 'XII'],
 }
 export const JENJANG_ORDER = ['SD', 'SMP', 'SMA', 'Boarding SMP', 'Boarding SMA']
+
+// Fase per jenjang (Kurikulum Merdeka / Permendikdasmen 13/2025).
+export const JENJANG_FASE = {
+  'SD': ['A', 'B', 'C'],
+  'SMP': ['D'],
+  'SMA': ['E', 'F'],
+  'Boarding SMP': ['D'],
+  'Boarding SMA': ['E', 'F'],
+}
+const FASE_KELAS = { A: 'I–II', B: 'III–IV', C: 'V–VI', D: 'VII–IX', E: 'X', F: 'XI–XII' }
+const faseList = (j) => JENJANG_FASE[j] || []
 
 // Kelompok mata pelajaran mengacu Permendikdasmen 13/2025 (+ kekhasan Islam Plus).
 export const STRUKTUR_KELOMPOK = [
@@ -54,13 +64,20 @@ const STRUKTUR_CATATAN = {
   'Boarding SMA': 'Alokasi JP per tahun (1 JP = 45 menit). Kolom: Intrakurikuler + Kokurikuler (Projek P5).',
 }
 
-const DEFAULT_MINGGU = 36 // minggu efektif per tahun (default; kelas VI & IX umumnya 32)
-const emptyTabel = () => Object.fromEntries(JENJANG_ORDER.map((j) => [j, { minggu: DEFAULT_MINGGU, mapel: [] }]))
-const DEFAULT_STRUKTUR = { v: 3, jenjang: [...JENJANG_ORDER], tabel: emptyTabel(), teks: '' }
+const DEFAULT_MINGGU = 36 // minggu efektif per tahun (default; kelas VI/IX/XII umumnya 32)
+const emptyFase = () => ({ minggu: DEFAULT_MINGGU, mapel: [] })
+const emptyFaseTabel = (j) => Object.fromEntries(faseList(j).map((f) => [f, emptyFase()]))
+const emptyTabel = () => Object.fromEntries(JENJANG_ORDER.map((j) => [j, emptyFaseTabel(j)]))
+const DEFAULT_STRUKTUR = { v: 4, jenjang: [...JENJANG_ORDER], tabel: emptyTabel(), teks: '' }
 
 const numJP = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n) : 0 }
 const showJP = (n) => (n ? Number(n).toLocaleString('id-ID') : '')
 const mingguOf = (t) => (numJP(t?.minggu) || DEFAULT_MINGGU) // minggu efektif, fallback 36
+// Normalisasi satu jenjang → {fase: {minggu, mapel}} dengan seluruh fase terjamin ada.
+const normFaseTabel = (raw, j) => Object.fromEntries(faseList(j).map((f) => {
+  const t = raw?.[f]
+  return [f, { minggu: mingguOf(t), mapel: Array.isArray(t?.mapel) ? t.mapel.map(normMapel) : [] }]
+}))
 
 // Tebak kelompok dari nama mapel (dipakai saat migrasi dari model lama).
 function guessKelompok(nama) {
@@ -87,69 +104,80 @@ export function parseStruktur(konten) {
 
   const pickJenjang = (arr, fallback) => (Array.isArray(arr) && arr.length ? JENJANG_ORDER.filter((j) => arr.includes(j)) : fallback)
 
-  // v3 (alokasi per minggu; per tahun dihitung otomatis)
-  if (o.v === 3 && o.tabel && typeof o.tabel === 'object') {
+  // v4 (per fase; alokasi per minggu → per tahun otomatis)
+  if (o.v === 4 && o.tabel && typeof o.tabel === 'object') {
     const jenjang = pickJenjang(o.jenjang, [...JENJANG_ORDER])
     const tabel = {}
-    for (const j of JENJANG_ORDER) {
-      const t = o.tabel[j]
-      tabel[j] = { minggu: mingguOf(t), mapel: Array.isArray(t?.mapel) ? t.mapel.map(normMapel) : [] }
-    }
-    return { v: 3, jenjang, tabel, teks: o.teks || '' }
+    for (const j of JENJANG_ORDER) tabel[j] = normFaseTabel(o.tabel[j], j)
+    return { v: 4, jenjang, tabel, teks: o.teks || '' }
   }
 
-  // v2 (jp per kelas per minggu) → migrasi NAMA + tebak kelompok. Angka direset
-  // karena model baru memisahkan Intrakurikuler/Kokurikuler per minggu.
+  // v3 (per jenjang: {minggu, mapel}) / v2 (per jenjang: {mapel:[{nama,jp}]}) →
+  // migrasi: mapel jenjang dipindah ke FASE PERTAMA jenjang tsb. Angka v2 direset
+  // (model baru memisahkan Intra/Koku per minggu); v3 (sudah intra/koku) dibawa apa adanya.
   if (o.tabel && typeof o.tabel === 'object') {
     const jenjang = pickJenjang(o.jenjang, [...JENJANG_ORDER])
     const tabel = {}
     for (const j of JENJANG_ORDER) {
-      const t = o.tabel[j]
-      tabel[j] = { minggu: DEFAULT_MINGGU, mapel: Array.isArray(t?.mapel) ? t.mapel.filter((m) => (m?.nama || '').trim()).map((m) => ({ nama: m.nama, kelompok: guessKelompok(m.nama), intra: 0, koku: 0 })) : [] }
+      const jt = o.tabel[j]
+      tabel[j] = emptyFaseTabel(j)
+      const f0 = faseList(j)[0]
+      if (f0) {
+        const mapel = Array.isArray(jt?.mapel) ? jt.mapel.filter((m) => (m?.nama || '').trim()).map(normMapel) : []
+        tabel[j][f0] = { minggu: mingguOf(jt), mapel }
+      }
     }
-    return { v: 3, jenjang, tabel, teks: o.teks || '' }
+    return { v: 4, jenjang, tabel, teks: o.teks || '' }
   }
 
-  // v1 (mapel datar) → migrasi ke v3
+  // v1 (mapel datar) → fase pertama SD/SMP/SMA
   if (Array.isArray(o.mapel)) {
     const jenjang = pickJenjang(o.jenjang, ['SD', 'SMP', 'SMA'])
     const tabel = {}
     for (const j of JENJANG_ORDER) {
-      tabel[j] = { minggu: DEFAULT_MINGGU, mapel: jenjang.includes(j) ? o.mapel.filter((m) => (m?.nama || '').trim()).map((m) => ({ nama: m.nama, kelompok: guessKelompok(m.nama), intra: 0, koku: 0 })) : [] }
+      tabel[j] = emptyFaseTabel(j)
+      const f0 = faseList(j)[0]
+      if (f0 && jenjang.includes(j)) {
+        tabel[j][f0] = { minggu: DEFAULT_MINGGU, mapel: o.mapel.filter((m) => (m?.nama || '').trim()).map((m) => ({ nama: m.nama, kelompok: guessKelompok(m.nama), intra: 0, koku: 0 })) }
+      }
     }
-    return { v: 3, jenjang, tabel, teks: o.catatan || '' }
+    return { v: 4, jenjang, tabel, teks: o.catatan || '' }
   }
   return null
 }
 
+const eachFaseMapel = function* (data) {
+  for (const j of JENJANG_ORDER) for (const f of faseList(j)) for (const m of (data.tabel?.[j]?.[f]?.mapel || [])) yield { j, f, m }
+}
+
 export function strukturKosong(data) {
   if (!data) return true
-  const adaMapel = JENJANG_ORDER.some((j) => (data.tabel?.[j]?.mapel || []).some((m) => (m.nama || '').trim() || numJP(m.intra) || numJP(m.koku)))
-  return !adaMapel && htmlKosong(data.teks)
+  let ada = false
+  for (const { m } of eachFaseMapel(data)) { if ((m.nama || '').trim() || numJP(m.intra) || numJP(m.koku)) { ada = true; break } }
+  return !ada && htmlKosong(data.teks)
 }
 
 export function ringkasStruktur(konten) {
   const d = parseStruktur(konten)
   if (!d) return null
-  const n = JENJANG_ORDER.reduce((s, j) => s + (d.tabel[j]?.mapel?.length || 0), 0)
+  let n = 0
+  for (const _ of eachFaseMapel(d)) n++ // eslint-disable-line no-unused-vars
   return `Tabel struktur · jenjang: ${d.jenjang.join(', ') || '—'} · ${n} baris mapel`
 }
 
-// Daftar mata pelajaran unik (lintas jenjang) untuk INTEGRASI ke Akademik
+// Daftar mata pelajaran unik (lintas jenjang/fase) untuk INTEGRASI ke Akademik
 // (membuat mata_pelajaran operasional + draft KKTP dari KOSP yang ditetapkan).
 export function strukturMapelList(konten) {
   const d = parseStruktur(konten)
   if (!d) return []
   const seen = new Set(); const out = []
-  for (const j of JENJANG_ORDER) {
-    for (const m of (d.tabel[j]?.mapel || [])) {
-      const nama = (m.nama || '').trim()
-      if (!nama) continue
-      const key = nama.toLowerCase()
-      if (seen.has(key)) continue
-      seen.add(key)
-      out.push({ nama, kelompok: KELOMPOK_SET.has(m.kelompok) ? m.kelompok : 'wajib' })
-    }
+  for (const { m } of eachFaseMapel(d)) {
+    const nama = (m.nama || '').trim()
+    if (!nama) continue
+    const key = nama.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ nama, kelompok: KELOMPOK_SET.has(m.kelompok) ? m.kelompok : 'wajib' })
   }
   return out
 }
@@ -169,13 +197,13 @@ function groupStruktur(mapel, { includeEmpty = false } = {}) {
 const Th = ({ children, className = '' }) => <th className={`border border-[var(--color-border)] px-2 py-1.5 ${className}`}>{children}</th>
 const Cell = 'border border-[var(--color-border)] px-2 py-1.5'
 
-function StrukturTabelView({ jenjang, mapel, minggu }) {
+function FaseTabelView({ fase, mapel, minggu }) {
   const mgg = numJP(minggu) || DEFAULT_MINGGU
   const { groups, sub, total } = groupStruktur(mapel)
   return (
     <div>
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[13px] font-semibold text-[var(--color-ink)]">{jenjang}</p>
+        <p className="text-[13px] font-semibold text-[var(--color-ink)]">Fase {fase} <span className="font-normal text-[var(--color-ink-soft)]">· kelas {FASE_KELAS[fase] || '—'}</span></p>
         <span className="text-[12px] text-[var(--color-ink-soft)]">Minggu efektif: <b>{mgg}</b>/tahun</span>
       </div>
       <div className="overflow-x-auto">
@@ -235,7 +263,6 @@ function StrukturTabelView({ jenjang, mapel, minggu }) {
           </tbody>
         </table>
       </div>
-      {STRUKTUR_CATATAN[jenjang] && <p className="mt-1 text-[11px] text-[var(--color-ink-soft)]">{STRUKTUR_CATATAN[jenjang]}</p>}
     </div>
   )
 }
@@ -243,18 +270,129 @@ function StrukturTabelView({ jenjang, mapel, minggu }) {
 export function StrukturKurikulumView({ konten }) {
   const data = parseStruktur(konten)
   if (!data) return <p className="whitespace-pre-wrap text-[14px] leading-relaxed text-[var(--color-ink)]">{konten || '—'}</p>
-  const aktif = data.jenjang.filter((j) => (data.tabel[j]?.mapel || []).length > 0)
+  const aktif = data.jenjang
+    .map((j) => ({ j, fase: faseList(j).filter((f) => (data.tabel[j]?.[f]?.mapel || []).length > 0) }))
+    .filter((x) => x.fase.length > 0)
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       {aktif.length === 0
         ? <p className="text-[13px] text-[var(--color-ink-soft)]">Tabel belum berisi mata pelajaran.</p>
-        : aktif.map((j) => <StrukturTabelView key={j} jenjang={j} mapel={data.tabel[j].mapel} minggu={data.tabel[j].minggu} />)}
+        : aktif.map(({ j, fase }) => (
+            <div key={j} className="flex flex-col gap-3">
+              <p className="text-[13px] font-semibold text-[var(--color-navy)]">{j}</p>
+              {fase.map((f) => <FaseTabelView key={f} fase={f} mapel={data.tabel[j][f].mapel} minggu={data.tabel[j][f].minggu} />)}
+              {STRUKTUR_CATATAN[j] && <p className="text-[11px] text-[var(--color-ink-soft)]">{STRUKTUR_CATATAN[j]}</p>}
+            </div>
+          ))}
       {!htmlKosong(data.teks) && (
         <div>
           <p className="mb-1 text-[12px] font-semibold uppercase tracking-wide text-[var(--color-ink-soft)]">Isi Bagian</p>
           <RichTextView html={data.teks} />
         </div>
       )}
+    </div>
+  )
+}
+
+const inpNum = 'w-20 rounded-[6px] border border-transparent bg-transparent px-1 py-1 text-center text-[13px] focus:border-[var(--color-navy)] focus:bg-white focus:outline-none'
+
+// Satu tabel editor untuk SATU fase (gaya Permendikdasmen: kelompok + subtotal + total).
+function FaseEditorTable({ jenjang, fase, entry, api }) {
+  const mapel = entry.mapel || []
+  const mgg = numJP(entry.minggu) || DEFAULT_MINGGU
+  const { groups, sub, total } = groupStruktur(mapel, { includeEmpty: true })
+  return (
+    <div className="rounded-[12px] border border-[var(--color-border)] p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[13px] font-semibold text-[var(--color-ink)]">Fase {fase} <span className="font-normal text-[var(--color-ink-soft)]">· kelas {FASE_KELAS[fase] || '—'}</span></p>
+        <label className="flex items-center gap-1.5 text-[12px] text-[var(--color-ink-soft)]">
+          Minggu efektif/tahun
+          <input type="number" min="1" inputMode="numeric" value={entry.minggu ?? ''} onChange={(e) => api.setMinggu(jenjang, fase, e.target.value)}
+            className="w-16 rounded-[6px] border border-[var(--color-border)] bg-white px-2 py-1 text-center text-[13px] focus:border-[var(--color-navy)] focus:outline-none" />
+        </label>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-[13px]">
+          <thead>
+            <tr className="text-[var(--color-ink-soft)]">
+              <Th className="text-left" rowSpan={2}>Mata Pelajaran</Th>
+              <Th className="text-center" colSpan={2}>Alokasi / minggu</Th>
+              <Th className="text-center" colSpan={3}>Alokasi / tahun (otomatis)</Th>
+              <th className="border border-[var(--color-border)] px-1 py-1.5" rowSpan={2} />
+            </tr>
+            <tr className="text-[var(--color-ink-soft)]">
+              <Th className="text-center">Intra</Th>
+              <Th className="text-center">Koku</Th>
+              <Th className="text-center">Intra</Th>
+              <Th className="text-center">Koku</Th>
+              <Th className="text-center">Total JP</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {groups.map((g) => {
+              const s = sub(g.items)
+              return (
+                <Fragment key={g.key}>
+                  <tr>
+                    <td colSpan={7} className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12px] font-semibold uppercase tracking-wide text-[var(--color-ink-soft)]">{g.label}</span>
+                        <button type="button" onClick={() => api.addMapel(jenjang, fase, g.key)} className="btn-press inline-flex items-center gap-1 text-[12px] font-medium text-[var(--color-navy)] hover:underline"><Plus className="h-3.5 w-3.5" /> Tambah</button>
+                      </div>
+                    </td>
+                  </tr>
+                  {g.items.length === 0 && (
+                    <tr><td colSpan={7} className="border border-[var(--color-border)] px-2 py-1.5 text-[12px] text-[var(--color-ink-soft)]">Belum ada mapel pada kelompok ini.</td></tr>
+                  )}
+                  {g.items.map(({ m, i }) => {
+                    const im = numJP(m.intra); const km = numJP(m.koku)
+                    return (
+                      <tr key={i}>
+                        <td className="border border-[var(--color-border)] p-1">
+                          <input value={m.nama} onChange={(e) => api.setNama(jenjang, fase, i, e.target.value)} placeholder="Nama mapel…"
+                            className="w-full min-w-[170px] rounded-[8px] border border-transparent bg-transparent px-2 py-1 text-[13px] focus:border-[var(--color-navy)] focus:bg-white focus:outline-none" />
+                        </td>
+                        <td className="border border-[var(--color-border)] p-0.5 text-center">
+                          <input type="number" min="0" inputMode="numeric" value={m.intra || ''} onChange={(e) => api.setJP(jenjang, fase, i, 'intra', e.target.value)} className={inpNum} />
+                        </td>
+                        <td className="border border-[var(--color-border)] p-0.5 text-center">
+                          <input type="number" min="0" inputMode="numeric" value={m.koku || ''} onChange={(e) => api.setJP(jenjang, fase, i, 'koku', e.target.value)} className={inpNum} />
+                        </td>
+                        <td className="border border-[var(--color-border)] px-2 text-center text-[var(--color-ink-soft)]">{showJP(im * mgg)}</td>
+                        <td className="border border-[var(--color-border)] px-2 text-center text-[var(--color-ink-soft)]">{showJP(km * mgg)}</td>
+                        <td className="border border-[var(--color-border)] px-2 text-center font-medium text-[var(--color-ink)]">{showJP((im + km) * mgg) || '—'}</td>
+                        <td className="border border-[var(--color-border)] px-1 text-center">
+                          <button type="button" onClick={() => api.delMapel(jenjang, fase, i)} title="Hapus" className="btn-press rounded-full p-1 text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"><Trash2 className="h-3.5 w-3.5" /></button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                  {g.items.length > 0 && (
+                    <tr className="font-medium">
+                      <td className="border border-[var(--color-border)] px-2 py-1 text-right text-[12px] text-[var(--color-ink-soft)]">Subtotal {g.label}</td>
+                      <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP(s.intra)}</td>
+                      <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP(s.koku)}</td>
+                      <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP(s.intra * mgg)}</td>
+                      <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP(s.koku * mgg)}</td>
+                      <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP((s.intra + s.koku) * mgg)}</td>
+                      <td className="border border-[var(--color-border)]" />
+                    </tr>
+                  )}
+                </Fragment>
+              )
+            })}
+            <tr className="font-semibold">
+              <td className="border border-[var(--color-border)] px-2 py-1.5 text-right">Total JP Keseluruhan</td>
+              <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP(total.intra)}</td>
+              <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP(total.koku)}</td>
+              <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP(total.intra * mgg)}</td>
+              <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP(total.koku * mgg)}</td>
+              <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP((total.intra + total.koku) * mgg)}</td>
+              <td className="border border-[var(--color-border)]" />
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }
@@ -267,19 +405,20 @@ export function StrukturKurikulumEditor({ value, onChange, editorKey }) {
     const next = data.jenjang.includes(j) ? data.jenjang.filter((x) => x !== j) : [...data.jenjang, j]
     emit({ ...data, jenjang: JENJANG_ORDER.filter((x) => next.includes(x)) })
   }
-  const mutJenjang = (j, patch) => {
-    const cur = data.tabel[j] || { minggu: DEFAULT_MINGGU, mapel: [] }
-    emit({ ...data, tabel: { ...data.tabel, [j]: { ...cur, ...patch } } })
+  const mutFase = (j, f, patch) => {
+    const jt = data.tabel[j] || emptyFaseTabel(j)
+    const cur = jt[f] || emptyFase()
+    emit({ ...data, tabel: { ...data.tabel, [j]: { ...jt, [f]: { ...cur, ...patch } } } })
   }
-  const mutMapel = (j, fn) => mutJenjang(j, { mapel: fn(data.tabel[j]?.mapel || []) })
-  const setMinggu = (j, val) => mutJenjang(j, { minggu: (val === '' ? '' : Math.max(1, Number(val) || 0)) })
-  const setNama = (j, i, nama) => mutMapel(j, (arr) => arr.map((m, idx) => (idx === i ? { ...m, nama } : m)))
-  const setJP = (j, i, key, val) => mutMapel(j, (arr) => arr.map((m, idx) => (idx === i ? { ...m, [key]: (val === '' ? '' : Math.max(0, Number(val) || 0)) } : m)))
-  const addMapel = (j, kelompok) => mutMapel(j, (arr) => [...arr, { nama: '', kelompok, intra: '', koku: '' }])
-  const delMapel = (j, i) => mutMapel(j, (arr) => arr.filter((_, idx) => idx !== i))
+  const mutMapel = (j, f, fn) => mutFase(j, f, { mapel: fn(data.tabel[j]?.[f]?.mapel || []) })
+  const api = {
+    setMinggu: (j, f, val) => mutFase(j, f, { minggu: (val === '' ? '' : Math.max(1, Number(val) || 0)) }),
+    setNama: (j, f, i, nama) => mutMapel(j, f, (arr) => arr.map((m, idx) => (idx === i ? { ...m, nama } : m))),
+    setJP: (j, f, i, key, val) => mutMapel(j, f, (arr) => arr.map((m, idx) => (idx === i ? { ...m, [key]: (val === '' ? '' : Math.max(0, Number(val) || 0)) } : m))),
+    addMapel: (j, f, kelompok) => mutMapel(j, f, (arr) => [...arr, { nama: '', kelompok, intra: '', koku: '' }]),
+    delMapel: (j, f, i) => mutMapel(j, f, (arr) => arr.filter((_, idx) => idx !== i)),
+  }
   const setTeks = (html) => emit({ ...data, teks: html })
-
-  const inpNum = 'w-20 rounded-[6px] border border-transparent bg-transparent px-1 py-1 text-center text-[13px] focus:border-[var(--color-navy)] focus:bg-white focus:outline-none'
 
   return (
     <div className="flex flex-col gap-4">
@@ -296,103 +435,14 @@ export function StrukturKurikulumEditor({ value, onChange, editorKey }) {
       {data.jenjang.length === 0 && <p className="rounded-[10px] bg-[var(--color-paper)] p-3 text-[13px] text-[var(--color-ink-soft)]">Pilih minimal satu jenjang.</p>}
 
       {data.jenjang.map((j) => {
-        const entry = data.tabel[j] || { minggu: DEFAULT_MINGGU, mapel: [] }
-        const mapel = entry.mapel || []
-        const mgg = numJP(entry.minggu) || DEFAULT_MINGGU
-        const { groups, sub, total } = groupStruktur(mapel, { includeEmpty: true })
+        const jt = data.tabel[j] || emptyFaseTabel(j)
         return (
-          <div key={j} className="rounded-[12px] border border-[var(--color-border)] p-3">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[13px] font-semibold text-[var(--color-ink)]">{j}</p>
-              <label className="flex items-center gap-1.5 text-[12px] text-[var(--color-ink-soft)]">
-                Minggu efektif/tahun
-                <input type="number" min="1" inputMode="numeric" value={entry.minggu ?? ''} onChange={(e) => setMinggu(j, e.target.value)}
-                  className="w-16 rounded-[6px] border border-[var(--color-border)] bg-white px-2 py-1 text-center text-[13px] focus:border-[var(--color-navy)] focus:outline-none" />
-              </label>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-[13px]">
-                <thead>
-                  <tr className="text-[var(--color-ink-soft)]">
-                    <Th className="text-left" rowSpan={2}>Mata Pelajaran</Th>
-                    <Th className="text-center" colSpan={2}>Alokasi / minggu</Th>
-                    <Th className="text-center" colSpan={3}>Alokasi / tahun (otomatis)</Th>
-                    <th className="border border-[var(--color-border)] px-1 py-1.5" rowSpan={2} />
-                  </tr>
-                  <tr className="text-[var(--color-ink-soft)]">
-                    <Th className="text-center">Intra</Th>
-                    <Th className="text-center">Koku</Th>
-                    <Th className="text-center">Intra</Th>
-                    <Th className="text-center">Koku</Th>
-                    <Th className="text-center">Total JP</Th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {groups.map((g) => {
-                    const s = sub(g.items)
-                    return (
-                      <Fragment key={g.key}>
-                        <tr>
-                          <td colSpan={7} className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[12px] font-semibold uppercase tracking-wide text-[var(--color-ink-soft)]">{g.label}</span>
-                              <button type="button" onClick={() => addMapel(j, g.key)} className="btn-press inline-flex items-center gap-1 text-[12px] font-medium text-[var(--color-navy)] hover:underline"><Plus className="h-3.5 w-3.5" /> Tambah</button>
-                            </div>
-                          </td>
-                        </tr>
-                        {g.items.length === 0 && (
-                          <tr><td colSpan={7} className="border border-[var(--color-border)] px-2 py-1.5 text-[12px] text-[var(--color-ink-soft)]">Belum ada mapel pada kelompok ini.</td></tr>
-                        )}
-                        {g.items.map(({ m, i }) => {
-                          const im = numJP(m.intra); const km = numJP(m.koku)
-                          return (
-                            <tr key={i}>
-                              <td className="border border-[var(--color-border)] p-1">
-                                <input value={m.nama} onChange={(e) => setNama(j, i, e.target.value)} placeholder="Nama mapel…"
-                                  className="w-full min-w-[170px] rounded-[8px] border border-transparent bg-transparent px-2 py-1 text-[13px] focus:border-[var(--color-navy)] focus:bg-white focus:outline-none" />
-                              </td>
-                              <td className="border border-[var(--color-border)] p-0.5 text-center">
-                                <input type="number" min="0" inputMode="numeric" value={m.intra || ''} onChange={(e) => setJP(j, i, 'intra', e.target.value)} className={inpNum} />
-                              </td>
-                              <td className="border border-[var(--color-border)] p-0.5 text-center">
-                                <input type="number" min="0" inputMode="numeric" value={m.koku || ''} onChange={(e) => setJP(j, i, 'koku', e.target.value)} className={inpNum} />
-                              </td>
-                              <td className="border border-[var(--color-border)] px-2 text-center text-[var(--color-ink-soft)]">{showJP(im * mgg)}</td>
-                              <td className="border border-[var(--color-border)] px-2 text-center text-[var(--color-ink-soft)]">{showJP(km * mgg)}</td>
-                              <td className="border border-[var(--color-border)] px-2 text-center font-medium text-[var(--color-ink)]">{showJP((im + km) * mgg) || '—'}</td>
-                              <td className="border border-[var(--color-border)] px-1 text-center">
-                                <button type="button" onClick={() => delMapel(j, i)} title="Hapus" className="btn-press rounded-full p-1 text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"><Trash2 className="h-3.5 w-3.5" /></button>
-                              </td>
-                            </tr>
-                          )
-                        })}
-                        {g.items.length > 0 && (
-                          <tr className="font-medium">
-                            <td className="border border-[var(--color-border)] px-2 py-1 text-right text-[12px] text-[var(--color-ink-soft)]">Subtotal {g.label}</td>
-                            <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP(s.intra)}</td>
-                            <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP(s.koku)}</td>
-                            <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP(s.intra * mgg)}</td>
-                            <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP(s.koku * mgg)}</td>
-                            <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP((s.intra + s.koku) * mgg)}</td>
-                            <td className="border border-[var(--color-border)]" />
-                          </tr>
-                        )}
-                      </Fragment>
-                    )
-                  })}
-                  <tr className="font-semibold">
-                    <td className="border border-[var(--color-border)] px-2 py-1.5 text-right">Total JP Keseluruhan</td>
-                    <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP(total.intra)}</td>
-                    <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP(total.koku)}</td>
-                    <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP(total.intra * mgg)}</td>
-                    <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP(total.koku * mgg)}</td>
-                    <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP((total.intra + total.koku) * mgg)}</td>
-                    <td className="border border-[var(--color-border)]" />
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            {STRUKTUR_CATATAN[j] && <p className="mt-2 text-[11px] text-[var(--color-ink-soft)]">{STRUKTUR_CATATAN[j]}</p>}
+          <div key={j} className="flex flex-col gap-3 rounded-[12px] border border-[var(--color-border)] bg-[var(--color-paper)]/40 p-3">
+            <p className="text-[13px] font-semibold text-[var(--color-navy)]">{j} — struktur per fase</p>
+            {faseList(j).map((f) => (
+              <FaseEditorTable key={f} jenjang={j} fase={f} entry={jt[f] || emptyFase()} api={api} />
+            ))}
+            {STRUKTUR_CATATAN[j] && <p className="text-[11px] text-[var(--color-ink-soft)]">{STRUKTUR_CATATAN[j]}</p>}
           </div>
         )
       })}
@@ -554,25 +604,27 @@ export function strukturToTables(konten) {
   const d = parseStruktur(konten)
   if (!d) return { tables: [], teks: '' }
   const tables = []
+  const st = (n) => String(n || '')
   for (const j of d.jenjang) {
-    const mapel = d.tabel[j]?.mapel || []
-    if (!mapel.length) continue
-    const mgg = mingguOf(d.tabel[j])
-    const { groups, sub, total } = groupStruktur(mapel)
-    const columns = ['Mata Pelajaran', 'Intra/mgg', 'Koku/mgg', 'Intra/th', 'Koku/th', 'Total JP/th']
-    const st = (n) => String(n || '')
-    const rows = []
-    for (const g of groups) {
-      rows.push([g.label, '', '', '', '', ''])
-      for (const { m } of g.items) {
-        const im = numJP(m.intra); const km = numJP(m.koku)
-        rows.push([m.nama || '', st(im), st(km), st(im * mgg), st(km * mgg), st((im + km) * mgg)])
+    for (const f of faseList(j)) {
+      const mapel = d.tabel[j]?.[f]?.mapel || []
+      if (!mapel.length) continue
+      const mgg = mingguOf(d.tabel[j]?.[f])
+      const { groups, sub, total } = groupStruktur(mapel)
+      const columns = ['Mata Pelajaran', 'Intra/mgg', 'Koku/mgg', 'Intra/th', 'Koku/th', 'Total JP/th']
+      const rows = []
+      for (const g of groups) {
+        rows.push([g.label, '', '', '', '', ''])
+        for (const { m } of g.items) {
+          const im = numJP(m.intra); const km = numJP(m.koku)
+          rows.push([m.nama || '', st(im), st(km), st(im * mgg), st(km * mgg), st((im + km) * mgg)])
+        }
+        const s = sub(g.items)
+        rows.push([`Subtotal ${g.label}`, st(s.intra), st(s.koku), st(s.intra * mgg), st(s.koku * mgg), st((s.intra + s.koku) * mgg)])
       }
-      const s = sub(g.items)
-      rows.push([`Subtotal ${g.label}`, st(s.intra), st(s.koku), st(s.intra * mgg), st(s.koku * mgg), st((s.intra + s.koku) * mgg)])
+      rows.push(['Total JP Keseluruhan', st(total.intra), st(total.koku), st(total.intra * mgg), st(total.koku * mgg), st((total.intra + total.koku) * mgg)])
+      tables.push({ caption: `${j} · Fase ${f} (kelas ${FASE_KELAS[f] || '—'}, minggu efektif ${mgg})`, columns, rows })
     }
-    rows.push(['Total JP Keseluruhan', st(total.intra), st(total.koku), st(total.intra * mgg), st(total.koku * mgg), st((total.intra + total.koku) * mgg)])
-    tables.push({ caption: `${j} (minggu efektif: ${mgg}/tahun)`, columns, rows })
   }
   return { tables, teks: d.teks || '' }
 }

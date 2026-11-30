@@ -1,10 +1,10 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react'
 import {
   Layers, CheckCircle2, Clock, XCircle, Archive, PencilLine, Send, Undo2,
-  Trash2, History, Info, FileSignature, ShieldCheck, BookMarked, ChevronDown, School, FileDown, Upload, Download,
+  Trash2, History, Info, FileSignature, ShieldCheck, BookMarked, ChevronDown, School, FileDown, Upload, Download, Maximize2,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabaseClient'
-import { SectionCard, Badge, Button, Textarea, EmptyState, FullPageSpinner } from '../../components/ui'
+import { SectionCard, Badge, Button, Textarea, EmptyState, FullPageSpinner, Modal } from '../../components/ui'
 import {
   StrukturKurikulumEditor, StrukturKurikulumView, parseStruktur, strukturKosong, ringkasStruktur,
   BebanBelajarView, parseBeban,
@@ -378,6 +378,7 @@ function BagianDetail({ kode, schoolId, info, isYayasan, employee, busy, setBusy
   const [reviu, setReviu] = useState('')
   const [mode, setMode] = useState('view')
   const [revisiTick, setRevisiTick] = useState(0)
+  const [strukturOpen, setStrukturOpen] = useState(false)
   const lampiranRef = useRef(null)
   const editorKey = `${kode}:${aktif?.id || 'baru'}:${revisiTick}`
 
@@ -528,9 +529,22 @@ function BagianDetail({ kode, schoolId, info, isYayasan, employee, busy, setBusy
               </div>
             )}
             {isStruktur ? (
-              <div>
-                <p className="mb-1.5 text-[13px] font-medium text-[var(--color-ink)]">Isi Bagian (Tabel Struktur)</p>
-                <StrukturKurikulumEditor value={parseStruktur(konten)} onChange={(d) => setKonten(JSON.stringify(d))} editorKey={editorKey} />
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[13px] font-medium text-[var(--color-ink)]">Isi Bagian (Tabel Struktur per Fase)</p>
+                  <Button size="sm" variant="outline" onClick={() => setStrukturOpen(true)}><Maximize2 className="h-4 w-4" /> Edit di layar lebar</Button>
+                </div>
+                <div className="rounded-[12px] border border-[var(--color-border)] bg-[var(--color-paper)] p-3">
+                  {strukturKosong(parseStruktur(konten))
+                    ? <p className="text-[13px] text-[var(--color-ink-soft)]">Belum ada isi. Klik <strong>Edit di layar lebar</strong> untuk mengisi tabel struktur per fase (gaya Permendikdasmen 13/2025).</p>
+                    : <StrukturKurikulumView konten={konten} />}
+                </div>
+                <Modal open={strukturOpen} onClose={() => setStrukturOpen(false)} title={`Struktur Kurikulum — ${item.judul}`} width="max-w-6xl">
+                  <StrukturKurikulumEditor value={parseStruktur(konten)} onChange={(d) => setKonten(JSON.stringify(d))} editorKey={editorKey} />
+                  <div className="mt-4 flex justify-end border-t border-[var(--color-border)] pt-3">
+                    <Button onClick={() => setStrukturOpen(false)}>Selesai</Button>
+                  </div>
+                </Modal>
               </div>
             ) : (
               <div>

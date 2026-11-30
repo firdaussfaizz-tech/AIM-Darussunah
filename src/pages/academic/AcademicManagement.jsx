@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import { useParams, Navigate, Link, useNavigate } from 'react-router-dom'
-import { CalendarRange, ClipboardList, BookOpen, Users, GraduationCap, Plus, Pencil, Trash2, Upload, FileText, CheckCircle2, ShieldAlert, Award, ExternalLink, Printer, AlertTriangle, CalendarDays, UserPlus, ClipboardCheck, RefreshCw, LineChart } from 'lucide-react'
+import { CalendarRange, ClipboardList, BookOpen, Users, GraduationCap, Plus, Pencil, Trash2, Upload, FileText, CheckCircle2, ShieldAlert, Award, ExternalLink, Printer, AlertTriangle, CalendarDays, UserPlus, ClipboardCheck, RefreshCw, LineChart, ChevronDown } from 'lucide-react'
 import { supabase } from '../../lib/supabaseClient'
 import { useAuth } from '../../context/AuthContext'
 import { PageHeader, SectionCard, Button, Badge, Table, Tr, Td, Modal, Input, Select, Textarea, EmptyState, FullPageSpinner, StatCard } from '../../components/ui'
@@ -363,7 +363,8 @@ function PenugasanTab({ ctx }) {
   const del = async (r) => { if (!confirm('Hapus penugasan ini?')) return; await supabase.from('penugasan_mengajar').delete().eq('id', r.id); load() }
 
   // Kelompokkan penugasan per guru agar hemat tempat: nama guru tampil sekali
-  // sebagai judul kelompok + total JP, lalu daftar mapel·rombel·JP di bawahnya.
+  // sebagai judul kelompok (dapat dilipat) + total JP; detail mapel·rombel·JP
+  // muncul saat kelompok dibuka.
   const grouped = useMemo(() => {
     const m = new Map()
     for (const r of rows) {
@@ -373,6 +374,8 @@ function PenugasanTab({ ctx }) {
     }
     return Array.from(m.values())
   }, [rows])
+  const [openGuru, setOpenGuru] = useState(() => new Set())
+  const toggleGuru = (key) => setOpenGuru((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n })
 
   // Data pendukung: standar beban kerja + input per guru untuk MENGHITUNG
   // status beban kerja PERSIS SAMA dengan modul Beban Kerja (Kepegawaian)
@@ -447,28 +450,44 @@ function PenugasanTab({ ctx }) {
         {loading ? <FullPageSpinner /> : rows.length === 0 ? (
           <EmptyState icon={GraduationCap} title="Belum ada penugasan" description="Tetapkan guru pengampu tiap mapel & rombel." />
         ) : (
-          <div className="flex flex-col gap-2.5">
-            {grouped.map((g) => (
-              <div key={g.key} className="overflow-hidden rounded-[12px] border border-[var(--color-border)]">
-                <div className="flex items-center justify-between gap-2 bg-[var(--color-paper)] px-3 py-2">
-                  <span className="truncate text-[14px] font-medium text-[var(--color-ink)]">{g.nama}</span>
-                  <span className="shrink-0 text-xs text-[var(--color-ink-soft)]">{g.items.length} penugasan · <b className="text-[var(--color-ink)]">{g.totalJp} JP</b></span>
-                </div>
-                <div className="divide-y divide-[var(--color-border)]">
-                  {g.items.map((r) => (
-                    <div key={r.id} className="flex items-center gap-2 px-3 py-1.5 text-[13px]">
-                      <span className="min-w-0 flex-1 truncate text-[var(--color-ink)]">{r.mata_pelajaran?.nama || '—'}</span>
-                      <Badge color="neutral">{r.rombel?.nama_rombel || '—'}</Badge>
-                      <span className="w-12 shrink-0 text-right tabular-nums text-[var(--color-ink-soft)]">{r.jam_per_minggu} JP</span>
-                      <div className="flex shrink-0 gap-1">
-                        <button onClick={() => { setEditing(r); setOpen(true) }} title="Ubah" className="text-[var(--color-ink-soft)] hover:text-[var(--color-navy)]"><Pencil className="h-3.5 w-3.5" /></button>
-                        <button onClick={() => del(r)} title="Hapus" className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]"><Trash2 className="h-3.5 w-3.5" /></button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <p className="text-xs text-[var(--color-ink-soft)]">{grouped.length} guru · {rows.length} penugasan</p>
+              <div className="flex gap-2 text-xs">
+                <button onClick={() => setOpenGuru(new Set(grouped.map((g) => g.key)))} className="font-medium text-[var(--color-navy)] hover:underline">Buka semua</button>
+                <span className="text-[var(--color-border)]">·</span>
+                <button onClick={() => setOpenGuru(new Set())} className="font-medium text-[var(--color-navy)] hover:underline">Tutup semua</button>
               </div>
-            ))}
+            </div>
+            {grouped.map((g) => {
+              const isOpen = openGuru.has(g.key)
+              return (
+                <div key={g.key} className="overflow-hidden rounded-[12px] border border-[var(--color-border)]">
+                  <button type="button" onClick={() => toggleGuru(g.key)} className="btn-press flex w-full items-center justify-between gap-2 bg-[var(--color-paper)] px-3 py-2 text-left">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <ChevronDown className={`h-4 w-4 shrink-0 text-[var(--color-ink-soft)] transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                      <span className="truncate text-[14px] font-medium text-[var(--color-ink)]">{g.nama}</span>
+                    </span>
+                    <span className="shrink-0 text-xs text-[var(--color-ink-soft)]">{g.items.length} penugasan · <b className="text-[var(--color-ink)]">{g.totalJp} JP</b></span>
+                  </button>
+                  {isOpen && (
+                    <div className="divide-y divide-[var(--color-border)] border-t border-[var(--color-border)]">
+                      {g.items.map((r) => (
+                        <div key={r.id} className="flex items-center gap-2 px-3 py-1.5 text-[13px]">
+                          <span className="min-w-0 flex-1 truncate text-[var(--color-ink)]">{r.mata_pelajaran?.nama || '—'}</span>
+                          <Badge color="neutral">{r.rombel?.nama_rombel || '—'}</Badge>
+                          <span className="w-12 shrink-0 text-right tabular-nums text-[var(--color-ink-soft)]">{r.jam_per_minggu} JP</span>
+                          <div className="flex shrink-0 gap-1">
+                            <button onClick={() => { setEditing(r); setOpen(true) }} title="Ubah" className="text-[var(--color-ink-soft)] hover:text-[var(--color-navy)]"><Pencil className="h-3.5 w-3.5" /></button>
+                            <button onClick={() => del(r)} title="Hapus" className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]"><Trash2 className="h-3.5 w-3.5" /></button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
           </div>
         )}
       </SectionCard>
