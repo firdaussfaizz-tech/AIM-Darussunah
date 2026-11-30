@@ -12,11 +12,12 @@ import { RichTextEditor, RichTextView, htmlKosong } from './RichTextEditor'
 //       SD → Fase A (I–II), B (III–IV), C (V–VI); SMP → Fase D (VII–IX);
 //       SMA → Fase E (X), F (XI–XII). Tiap fase = satu tabel bergaya Lampiran II:
 //       baris mapel dikelompokkan Wajib / Islam Plus / Pilihan / Muatan Lokal.
-//     Alokasi diisi PER MINGGU (Intrakurikuler + Kokurikuler/Projek P5); alokasi
-//     PER TAHUN muncul OTOMATIS = JP/minggu × minggu efektif (diatur per fase;
+//     Alokasi diisi MANUAL PER TAHUN (Intrakurikuler + Kokurikuler/Projek P5),
+//     persis kolom Lampiran II. Total JP/tahun = Intra + Koku (otomatis). JP per
+//     MINGGU muncul OTOMATIS = alokasi/tahun ÷ minggu efektif (diatur per fase;
 //     default 36, kelas VI/IX/XII umumnya 32). Subtotal kelompok & total otomatis.
 //     { v:4, jenjang:[...], tabel:{ '<jenjang>':{ '<fase>':{ minggu:36, mapel:[{nama,kelompok,intra,koku}] } } }, teks:'<html>' }
-//     (intra/koku = JP per MINGGU)
+//     (intra/koku = JP per TAHUN)
 //
 //  B. BEBAN BELAJAR (tipe:'beban') — tabel beban belajar + isi teks.
 //     { v:1, rows:[{label,menit,jpMinggu,mingguEfektif,jamTahun,jam60}], teks:'<html>' }
@@ -73,6 +74,12 @@ const DEFAULT_STRUKTUR = { v: 4, jenjang: [...JENJANG_ORDER], tabel: emptyTabel(
 const numJP = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n) : 0 }
 const showJP = (n) => (n ? Number(n).toLocaleString('id-ID') : '')
 const mingguOf = (t) => (numJP(t?.minggu) || DEFAULT_MINGGU) // minggu efektif, fallback 36
+// JP per minggu (otomatis) = alokasi per tahun ÷ minggu efektif, dibulatkan 2 desimal.
+const showMgg = (tahun, minggu) => {
+  const th = numJP(tahun); if (!th) return ''
+  const mgg = numJP(minggu) || DEFAULT_MINGGU
+  return (Math.round((th / mgg) * 100) / 100).toLocaleString('id-ID')
+}
 // Normalisasi satu jenjang → {fase: {minggu, mapel}} dengan seluruh fase terjamin ada.
 const normFaseTabel = (raw, j) => Object.fromEntries(faseList(j).map((f) => {
   const t = raw?.[f]
@@ -211,15 +218,15 @@ function FaseTabelView({ fase, mapel, minggu }) {
           <thead>
             <tr className="text-[var(--color-ink-soft)]">
               <Th className="text-left" rowSpan={2}>Mata Pelajaran</Th>
-              <Th className="text-center" colSpan={2}>Alokasi / minggu</Th>
-              <Th className="text-center" colSpan={3}>Alokasi / tahun (otomatis)</Th>
+              <Th className="text-center" colSpan={3}>Alokasi / tahun</Th>
+              <Th className="text-center" colSpan={2}>JP / minggu (otomatis)</Th>
             </tr>
             <tr className="text-[var(--color-ink-soft)]">
-              <Th className="text-center">Intra</Th>
-              <Th className="text-center">Koku</Th>
-              <Th className="text-center">Intra</Th>
-              <Th className="text-center">Koku</Th>
+              <Th className="text-center">Intrakurikuler</Th>
+              <Th className="text-center">Kokurikuler</Th>
               <Th className="text-center">Total JP</Th>
+              <Th className="text-center">Intra</Th>
+              <Th className="text-center">Koku</Th>
             </tr>
           </thead>
           <tbody>
@@ -229,15 +236,15 @@ function FaseTabelView({ fase, mapel, minggu }) {
                 <Fragment key={g.key}>
                   <tr><td colSpan={6} className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-[12px] font-semibold uppercase tracking-wide text-[var(--color-ink-soft)]">{g.label}</td></tr>
                   {g.items.map(({ m, i }) => {
-                    const im = numJP(m.intra); const km = numJP(m.koku)
+                    const it = numJP(m.intra); const kk = numJP(m.koku)
                     return (
                       <tr key={i}>
                         <td className={Cell}>{m.nama || '—'}</td>
-                        <td className={`${Cell} text-center`}>{showJP(im)}</td>
-                        <td className={`${Cell} text-center`}>{showJP(km)}</td>
-                        <td className={`${Cell} text-center text-[var(--color-ink-soft)]`}>{showJP(im * mgg)}</td>
-                        <td className={`${Cell} text-center text-[var(--color-ink-soft)]`}>{showJP(km * mgg)}</td>
-                        <td className={`${Cell} text-center font-medium`}>{showJP((im + km) * mgg)}</td>
+                        <td className={`${Cell} text-center`}>{showJP(it)}</td>
+                        <td className={`${Cell} text-center`}>{showJP(kk)}</td>
+                        <td className={`${Cell} text-center font-medium`}>{showJP(it + kk)}</td>
+                        <td className={`${Cell} text-center text-[var(--color-ink-soft)]`}>{showMgg(it, mgg)}</td>
+                        <td className={`${Cell} text-center text-[var(--color-ink-soft)]`}>{showMgg(kk, mgg)}</td>
                       </tr>
                     )
                   })}
@@ -245,9 +252,9 @@ function FaseTabelView({ fase, mapel, minggu }) {
                     <td className={`${Cell} text-right text-[12px] text-[var(--color-ink-soft)]`}>Subtotal {g.label}</td>
                     <td className={`${Cell} bg-[var(--color-paper)] text-center`}>{showJP(s.intra)}</td>
                     <td className={`${Cell} bg-[var(--color-paper)] text-center`}>{showJP(s.koku)}</td>
-                    <td className={`${Cell} bg-[var(--color-paper)] text-center`}>{showJP(s.intra * mgg)}</td>
-                    <td className={`${Cell} bg-[var(--color-paper)] text-center`}>{showJP(s.koku * mgg)}</td>
-                    <td className={`${Cell} bg-[var(--color-paper)] text-center`}>{showJP((s.intra + s.koku) * mgg)}</td>
+                    <td className={`${Cell} bg-[var(--color-paper)] text-center`}>{showJP(s.intra + s.koku)}</td>
+                    <td className={`${Cell} bg-[var(--color-paper)] text-center`}>{showMgg(s.intra, mgg)}</td>
+                    <td className={`${Cell} bg-[var(--color-paper)] text-center`}>{showMgg(s.koku, mgg)}</td>
                   </tr>
                 </Fragment>
               )
@@ -256,9 +263,9 @@ function FaseTabelView({ fase, mapel, minggu }) {
               <td className={`${Cell} text-right`}>Total JP Keseluruhan</td>
               <td className={`${Cell} bg-[var(--color-navy-50)] text-center`}>{showJP(total.intra)}</td>
               <td className={`${Cell} bg-[var(--color-navy-50)] text-center`}>{showJP(total.koku)}</td>
-              <td className={`${Cell} bg-[var(--color-navy-50)] text-center`}>{showJP(total.intra * mgg)}</td>
-              <td className={`${Cell} bg-[var(--color-navy-50)] text-center`}>{showJP(total.koku * mgg)}</td>
-              <td className={`${Cell} bg-[var(--color-navy-50)] text-center`}>{showJP((total.intra + total.koku) * mgg)}</td>
+              <td className={`${Cell} bg-[var(--color-navy-50)] text-center`}>{showJP(total.intra + total.koku)}</td>
+              <td className={`${Cell} bg-[var(--color-navy-50)] text-center`}>{showMgg(total.intra, mgg)}</td>
+              <td className={`${Cell} bg-[var(--color-navy-50)] text-center`}>{showMgg(total.koku, mgg)}</td>
             </tr>
           </tbody>
         </table>
@@ -316,16 +323,16 @@ function FaseEditorTable({ jenjang, fase, entry, api }) {
           <thead>
             <tr className="text-[var(--color-ink-soft)]">
               <Th className="text-left" rowSpan={2}>Mata Pelajaran</Th>
-              <Th className="text-center" colSpan={2}>Alokasi / minggu</Th>
-              <Th className="text-center" colSpan={3}>Alokasi / tahun (otomatis)</Th>
+              <Th className="text-center" colSpan={3}>Alokasi / tahun</Th>
+              <Th className="text-center" colSpan={2}>JP / minggu (otomatis)</Th>
               <th className="border border-[var(--color-border)] px-1 py-1.5" rowSpan={2} />
             </tr>
             <tr className="text-[var(--color-ink-soft)]">
-              <Th className="text-center">Intra</Th>
-              <Th className="text-center">Koku</Th>
-              <Th className="text-center">Intra</Th>
-              <Th className="text-center">Koku</Th>
+              <Th className="text-center">Intrakurikuler</Th>
+              <Th className="text-center">Kokurikuler</Th>
               <Th className="text-center">Total JP</Th>
+              <Th className="text-center">Intra</Th>
+              <Th className="text-center">Koku</Th>
             </tr>
           </thead>
           <tbody>
@@ -345,7 +352,7 @@ function FaseEditorTable({ jenjang, fase, entry, api }) {
                     <tr><td colSpan={7} className="border border-[var(--color-border)] px-2 py-1.5 text-[12px] text-[var(--color-ink-soft)]">Belum ada mapel pada kelompok ini.</td></tr>
                   )}
                   {g.items.map(({ m, i }) => {
-                    const im = numJP(m.intra); const km = numJP(m.koku)
+                    const it = numJP(m.intra); const kk = numJP(m.koku)
                     return (
                       <tr key={i}>
                         <td className="border border-[var(--color-border)] p-1">
@@ -358,9 +365,9 @@ function FaseEditorTable({ jenjang, fase, entry, api }) {
                         <td className="border border-[var(--color-border)] p-0.5 text-center">
                           <input type="number" min="0" inputMode="numeric" value={m.koku || ''} onChange={(e) => api.setJP(jenjang, fase, i, 'koku', e.target.value)} className={inpNum} />
                         </td>
-                        <td className="border border-[var(--color-border)] px-2 text-center text-[var(--color-ink-soft)]">{showJP(im * mgg)}</td>
-                        <td className="border border-[var(--color-border)] px-2 text-center text-[var(--color-ink-soft)]">{showJP(km * mgg)}</td>
-                        <td className="border border-[var(--color-border)] px-2 text-center font-medium text-[var(--color-ink)]">{showJP((im + km) * mgg) || '—'}</td>
+                        <td className="border border-[var(--color-border)] px-2 text-center font-medium text-[var(--color-ink)]">{showJP(it + kk) || '—'}</td>
+                        <td className="border border-[var(--color-border)] px-2 text-center text-[var(--color-ink-soft)]">{showMgg(it, mgg)}</td>
+                        <td className="border border-[var(--color-border)] px-2 text-center text-[var(--color-ink-soft)]">{showMgg(kk, mgg)}</td>
                         <td className="border border-[var(--color-border)] px-1 text-center">
                           <button type="button" onClick={() => api.delMapel(jenjang, fase, i)} title="Hapus" className="btn-press rounded-full p-1 text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"><Trash2 className="h-3.5 w-3.5" /></button>
                         </td>
@@ -372,9 +379,9 @@ function FaseEditorTable({ jenjang, fase, entry, api }) {
                       <td className="border border-[var(--color-border)] px-2 py-1 text-right text-[12px] text-[var(--color-ink-soft)]">Subtotal {g.label}</td>
                       <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP(s.intra)}</td>
                       <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP(s.koku)}</td>
-                      <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP(s.intra * mgg)}</td>
-                      <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP(s.koku * mgg)}</td>
-                      <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP((s.intra + s.koku) * mgg)}</td>
+                      <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showJP(s.intra + s.koku)}</td>
+                      <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showMgg(s.intra, mgg)}</td>
+                      <td className="border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-center">{showMgg(s.koku, mgg)}</td>
                       <td className="border border-[var(--color-border)]" />
                     </tr>
                   )}
@@ -385,9 +392,9 @@ function FaseEditorTable({ jenjang, fase, entry, api }) {
               <td className="border border-[var(--color-border)] px-2 py-1.5 text-right">Total JP Keseluruhan</td>
               <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP(total.intra)}</td>
               <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP(total.koku)}</td>
-              <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP(total.intra * mgg)}</td>
-              <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP(total.koku * mgg)}</td>
-              <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP((total.intra + total.koku) * mgg)}</td>
+              <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showJP(total.intra + total.koku)}</td>
+              <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showMgg(total.intra, mgg)}</td>
+              <td className="border border-[var(--color-border)] bg-[var(--color-navy-50)] px-2 py-1.5 text-center">{showMgg(total.koku, mgg)}</td>
               <td className="border border-[var(--color-border)]" />
             </tr>
           </tbody>
@@ -611,18 +618,18 @@ export function strukturToTables(konten) {
       if (!mapel.length) continue
       const mgg = mingguOf(d.tabel[j]?.[f])
       const { groups, sub, total } = groupStruktur(mapel)
-      const columns = ['Mata Pelajaran', 'Intra/mgg', 'Koku/mgg', 'Intra/th', 'Koku/th', 'Total JP/th']
+      const columns = ['Mata Pelajaran', 'Intrakurikuler/th', 'Kokurikuler/th', 'Total JP/th', 'Intra/mgg', 'Koku/mgg']
       const rows = []
       for (const g of groups) {
         rows.push([g.label, '', '', '', '', ''])
         for (const { m } of g.items) {
-          const im = numJP(m.intra); const km = numJP(m.koku)
-          rows.push([m.nama || '', st(im), st(km), st(im * mgg), st(km * mgg), st((im + km) * mgg)])
+          const it = numJP(m.intra); const kk = numJP(m.koku)
+          rows.push([m.nama || '', st(it), st(kk), st(it + kk), showMgg(it, mgg), showMgg(kk, mgg)])
         }
         const s = sub(g.items)
-        rows.push([`Subtotal ${g.label}`, st(s.intra), st(s.koku), st(s.intra * mgg), st(s.koku * mgg), st((s.intra + s.koku) * mgg)])
+        rows.push([`Subtotal ${g.label}`, st(s.intra), st(s.koku), st(s.intra + s.koku), showMgg(s.intra, mgg), showMgg(s.koku, mgg)])
       }
-      rows.push(['Total JP Keseluruhan', st(total.intra), st(total.koku), st(total.intra * mgg), st(total.koku * mgg), st((total.intra + total.koku) * mgg)])
+      rows.push(['Total JP Keseluruhan', st(total.intra), st(total.koku), st(total.intra + total.koku), showMgg(total.intra, mgg), showMgg(total.koku, mgg)])
       tables.push({ caption: `${j} · Fase ${f} (kelas ${FASE_KELAS[f] || '—'}, minggu efektif ${mgg})`, columns, rows })
     }
   }
