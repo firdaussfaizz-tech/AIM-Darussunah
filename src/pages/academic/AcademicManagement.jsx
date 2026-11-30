@@ -362,6 +362,18 @@ function PenugasanTab({ ctx }) {
 
   const del = async (r) => { if (!confirm('Hapus penugasan ini?')) return; await supabase.from('penugasan_mengajar').delete().eq('id', r.id); load() }
 
+  // Kelompokkan penugasan per guru agar hemat tempat: nama guru tampil sekali
+  // sebagai judul kelompok + total JP, lalu daftar mapel·rombel·JP di bawahnya.
+  const grouped = useMemo(() => {
+    const m = new Map()
+    for (const r of rows) {
+      const key = r.employee_id || '__none'
+      if (!m.has(key)) m.set(key, { key, nama: r.employees?.nama || 'Tanpa guru', items: [], totalJp: 0 })
+      const g = m.get(key); g.items.push(r); g.totalJp += Number(r.jam_per_minggu || 0)
+    }
+    return Array.from(m.values())
+  }, [rows])
+
   // Data pendukung: standar beban kerja + input per guru untuk MENGHITUNG
   // status beban kerja PERSIS SAMA dengan modul Beban Kerja (Kepegawaian)
   // lewat hitungBebanKerja (jam terpakai vs kapasitas → Longgar/Wajar/Padat/
@@ -431,24 +443,33 @@ function PenugasanTab({ ctx }) {
         <Button variant="outline" onClick={() => openCetakAkd('sk_tugas_mengajar', effSchoolId, { ta: tahunId, sem: semester })} disabled={rows.length === 0}><Printer className="h-4 w-4" /> Cetak SK Pembagian Tugas</Button>
         <Button onClick={() => { setEditing(null); setOpen(true) }}><Plus className="h-4 w-4" /> Tambah Penugasan</Button>
       </div>
-      <SectionCard title="Penugasan Mengajar" description="Guru pengampu per mata pelajaran & rombel (dengan jam/minggu).">
+      <SectionCard title="Penugasan Mengajar" description="Guru pengampu per mata pelajaran & rombel (dengan jam/minggu). Dikelompokkan per guru.">
         {loading ? <FullPageSpinner /> : rows.length === 0 ? (
           <EmptyState icon={GraduationCap} title="Belum ada penugasan" description="Tetapkan guru pengampu tiap mapel & rombel." />
         ) : (
-          <Table columns={['Guru', 'Mata Pelajaran', 'Rombel', 'JTM', '']}>
-            {rows.map((r) => (
-              <Tr key={r.id}>
-                <Td className="font-medium">{r.employees?.nama || '—'}</Td>
-                <Td>{r.mata_pelajaran?.nama || '—'}</Td>
-                <Td>{r.rombel?.nama_rombel || '—'}</Td>
-                <Td>{r.jam_per_minggu} JP</Td>
-                <Td><div className="flex justify-end gap-1.5">
-                  <button onClick={() => { setEditing(r); setOpen(true) }} className="text-[var(--color-ink-soft)] hover:text-[var(--color-navy)]"><Pencil className="h-4 w-4" /></button>
-                  <button onClick={() => del(r)} className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]"><Trash2 className="h-4 w-4" /></button>
-                </div></Td>
-              </Tr>
+          <div className="flex flex-col gap-2.5">
+            {grouped.map((g) => (
+              <div key={g.key} className="overflow-hidden rounded-[12px] border border-[var(--color-border)]">
+                <div className="flex items-center justify-between gap-2 bg-[var(--color-paper)] px-3 py-2">
+                  <span className="truncate text-[14px] font-medium text-[var(--color-ink)]">{g.nama}</span>
+                  <span className="shrink-0 text-xs text-[var(--color-ink-soft)]">{g.items.length} penugasan · <b className="text-[var(--color-ink)]">{g.totalJp} JP</b></span>
+                </div>
+                <div className="divide-y divide-[var(--color-border)]">
+                  {g.items.map((r) => (
+                    <div key={r.id} className="flex items-center gap-2 px-3 py-1.5 text-[13px]">
+                      <span className="min-w-0 flex-1 truncate text-[var(--color-ink)]">{r.mata_pelajaran?.nama || '—'}</span>
+                      <Badge color="neutral">{r.rombel?.nama_rombel || '—'}</Badge>
+                      <span className="w-12 shrink-0 text-right tabular-nums text-[var(--color-ink-soft)]">{r.jam_per_minggu} JP</span>
+                      <div className="flex shrink-0 gap-1">
+                        <button onClick={() => { setEditing(r); setOpen(true) }} title="Ubah" className="text-[var(--color-ink-soft)] hover:text-[var(--color-navy)]"><Pencil className="h-3.5 w-3.5" /></button>
+                        <button onClick={() => del(r)} title="Hapus" className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]"><Trash2 className="h-3.5 w-3.5" /></button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             ))}
-          </Table>
+          </div>
         )}
       </SectionCard>
 
