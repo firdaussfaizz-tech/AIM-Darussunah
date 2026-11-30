@@ -13,6 +13,7 @@ import {
   hariIso, slotBentrok, openCetakAkd, isoLocal, hitungRekapKbm, liburDariKalender,
 } from '../../lib/academic'
 import { DEFAULT_BEBAN_KERJA_SETTINGS, hitungBebanKerja, STATUS_BADGE_COLOR_BEBAN_KERJA } from '../../lib/workload'
+import { strukturMapelList } from '../../components/StrukturKurikulumEditor'
 import KurikulumIslamPlus from './KurikulumIslamPlus'
 import KurikulumSatuanPendidikan from './KurikulumSatuanPendidikan'
 
@@ -1122,47 +1123,40 @@ function JurnalModal({ open, ctx, lists, editing, prefill, onClose, onSaved }) {
 // =========================================================================
 // KURIKULUM & KKM
 // =========================================================================
-const KEL_MAPEL = { umum: 'Umum', islam_plus: 'Islam Plus', mulok: 'Mulok', pilihan: 'Pilihan', bk: 'BK' }
+const KELOMPOK_BADGE = { wajib: 'navy', islam_plus: 'success', pilihan: 'gold', mulok: 'neutral' }
+const KELOMPOK_LABEL_AKD = { wajib: 'Wajib', islam_plus: 'Islam Plus', pilihan: 'Pilihan', mulok: 'Mulok' }
 
-// Struktur Kurikulum (Mapel) → integrasi ke Akademik: menandai mapel kurikulum
-// yang DITETAPKAN lalu "Terapkan" menjadi mata_pelajaran + draft kurikulum_kkm.
-function StrukturMapelSection({ ctx, onApplied }) {
+// Integrasi dari Kurikulum Satuan Pendidikan: menarik mata pelajaran langsung
+// dari Struktur Kurikulum (bagian III.A KOSP) yang telah DITETAPKAN, lalu
+// "Terapkan" menjadi mata_pelajaran operasional + draft kurikulum_kkm (KKTP).
+// Sumber tunggal — tidak ada lagi input mapel manual yang terpisah.
+function IntegrasiKospSection({ ctx, onApplied }) {
   const { effSchoolId, tahunId, tahunList, semester, isManager } = ctx
   const { can, permsReady } = useAuth()
   const canKelola = isManager || (permsReady && can('akad_kurikulum', 'ubah'))
-  const [rows, setRows] = useState([])
+  const [struktur, setStruktur] = useState(null) // entri III.A ditetapkan
   const [loading, setLoading] = useState(true)
-  const [form, setForm] = useState({ nama_mapel: '', kelompok: 'umum', tingkat: '', jp: '', semester: '' })
-  const [saving, setSaving] = useState(false)
   const [applying, setApplying] = useState(false)
   const load = useCallback(async () => {
-    if (!effSchoolId) { setRows([]); setLoading(false); return }
+    if (!effSchoolId) { setStruktur(null); setLoading(false); return }
     setLoading(true)
-    const { data } = await supabase.from('kurikulum_struktur_mapel').select('*').eq('school_id', effSchoolId).order('urutan', { nullsFirst: false }).order('nama_mapel')
-    setRows(data || []); setLoading(false)
+    const { data } = await supabase.from('ksp_entri')
+      .select('konten, versi, direviu_at')
+      .eq('school_id', effSchoolId).eq('bagian_kode', 'III.A').eq('status', 'ditetapkan')
+      .order('versi', { ascending: false }).limit(1)
+    setStruktur((data && data[0]) || null); setLoading(false)
   }, [effSchoolId])
   useEffect(() => { load() }, [load])
-  const tambah = async (e) => {
-    e.preventDefault()
-    if (!form.nama_mapel.trim()) return
-    setSaving(true)
-    const { error } = await supabase.from('kurikulum_struktur_mapel').insert({
-      school_id: effSchoolId, nama_mapel: form.nama_mapel.trim(), kelompok: form.kelompok,
-      tingkat: form.tingkat.trim() || null, jp: form.jp ? Number(form.jp) : null, semester: form.semester || null,
-    })
-    setSaving(false)
-    if (error) { alert('Gagal: ' + error.message); return }
-    setForm({ nama_mapel: '', kelompok: 'umum', tingkat: '', jp: '', semester: '' }); load()
-  }
-  const toggleTetap = async (r) => { const { error } = await supabase.from('kurikulum_struktur_mapel').update({ ditetapkan: !r.ditetapkan, updated_at: new Date().toISOString() }).eq('id', r.id); if (error) { alert('Gagal: ' + error.message); return } load() }
-  const hapus = async (r) => { if (!confirm('Hapus baris struktur ini?')) return; await supabase.from('kurikulum_struktur_mapel').delete().eq('id', r.id); load() }
+  const mapelList = useMemo(() => (struktur ? strukturMapelList(struktur.konten) : []), [struktur])
   const terapkan = async () => {
-    const nTetap = rows.filter((r) => r.ditetapkan).length
-    if (nTetap === 0) { alert('Tandai minimal satu mapel sebagai "Ditetapkan" dulu.'); return }
+    if (mapelList.length === 0) { alert('Struktur Kurikulum (bagian III.A) yang DITETAPKAN belum memuat mata pelajaran.'); return }
     const taNama = tahunList.find((t) => t.id === tahunId)?.nama || '—'
-    if (!confirm(`Terapkan ${nTetap} mapel ditetapkan → Mata Pelajaran + draft KKTP untuk TA ${taNama}${semester ? ' · ' + semester : ''}?`)) return
+    if (!confirm(`Terapkan ${mapelList.length} mata pelajaran dari Kurikulum Satuan Pendidikan (ditetapkan) → Mata Pelajaran + draft KKTP untuk TA ${taNama}${semester ? ' · ' + semester : ''}?`)) return
     setApplying(true)
-    const { data, error } = await supabase.rpc('terapkan_struktur_mapel', { p_school_id: effSchoolId, p_tahun_ajaran_id: tahunId || null, p_semester: semester || null })
+    const { data, error } = await supabase.rpc('terapkan_struktur_kosp', {
+      p_school_id: effSchoolId, p_tahun_ajaran_id: tahunId || null, p_semester: semester || null,
+      p_mapel: mapelList.map((m) => ({ nama: m.nama })),
+    })
     setApplying(false)
     if (error) { alert('Gagal: ' + error.message); return }
     const res = Array.isArray(data) ? data[0] : data
@@ -1170,46 +1164,31 @@ function StrukturMapelSection({ ctx, onApplied }) {
     onApplied?.()
   }
   return (
-    <SectionCard title="Struktur Kurikulum (Mapel)" description="Daftar mata pelajaran menurut kurikulum unit. Tandai 'Ditetapkan', lalu Terapkan untuk membuat Mata Pelajaran operasional + draft KKTP — mengalir ke Penugasan, Jadwal, Jurnal, Nilai & Rapor.">
-      {loading ? <FullPageSpinner /> : (
-        <>
-          {rows.length === 0 ? <p className="text-sm text-[var(--color-ink-soft)]">Belum ada struktur mapel.</p> : (
-            <div className="overflow-x-auto">
-              <Table columns={['Mapel', 'Kelompok', 'Tingkat', 'JP', 'Semester', 'Status', canKelola ? '' : null].filter((c) => c !== null)}>
-                {rows.map((r) => (
-                  <Tr key={r.id}>
-                    <Td className="font-medium">{r.nama_mapel}</Td>
-                    <Td className="text-xs">{KEL_MAPEL[r.kelompok] || r.kelompok}</Td>
-                    <Td className="text-xs">{r.tingkat || 'Semua'}</Td>
-                    <Td className="text-xs">{r.jp ?? '—'}</Td>
-                    <Td className="text-xs">{r.semester || '—'}</Td>
-                    <Td>{r.ditetapkan ? <Badge color="success">Ditetapkan</Badge> : <Badge color="neutral">Draft</Badge>}</Td>
-                    {canKelola && <Td><div className="flex justify-end gap-2">
-                      <button onClick={() => toggleTetap(r)} className="text-xs text-[var(--color-ink-soft)] hover:text-[var(--color-ink)]">{r.ditetapkan ? 'Batalkan' : 'Tetapkan'}</button>
-                      <button onClick={() => hapus(r)} className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]"><Trash2 className="h-4 w-4" /></button>
-                    </div></Td>}
-                  </Tr>
-                ))}
-              </Table>
-            </div>
-          )}
-          {canKelola && (
-            <>
-              <form onSubmit={tambah} className="mt-3 flex flex-wrap items-end gap-2 border-t border-[var(--color-border)] pt-3">
-                <Input label="Nama Mapel" value={form.nama_mapel} onChange={(e) => setForm((s) => ({ ...s, nama_mapel: e.target.value }))} containerClassName="min-w-[180px] flex-1" />
-                <Select label="Kelompok" value={form.kelompok} onChange={(e) => setForm((s) => ({ ...s, kelompok: e.target.value }))}>{Object.entries(KEL_MAPEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select>
-                <Input label="Tingkat" value={form.tingkat} onChange={(e) => setForm((s) => ({ ...s, tingkat: e.target.value }))} containerClassName="w-24" placeholder="mis. 7" />
-                <Input label="JP" type="number" value={form.jp} onChange={(e) => setForm((s) => ({ ...s, jp: e.target.value }))} containerClassName="w-16" />
-                <Select label="Semester" value={form.semester} onChange={(e) => setForm((s) => ({ ...s, semester: e.target.value }))}><option value="">—</option><option>Ganjil</option><option>Genap</option><option>Keduanya</option></Select>
-                <Button type="submit" disabled={saving}><Plus className="h-4 w-4" /> Tambah</Button>
-              </form>
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-3">
-                <p className="text-xs text-[var(--color-ink-soft)]">Draft KKTP dibuat untuk TA & semester yang dipilih di atas halaman. Ulang aman (tak menggandakan).</p>
-                <Button onClick={terapkan} disabled={applying}><RefreshCw className="h-4 w-4" /> {applying ? 'Menerapkan…' : 'Terapkan ke Mata Pelajaran & KKTP'}</Button>
-              </div>
-            </>
-          )}
-        </>
+    <SectionCard title="Integrasi dari Kurikulum Satuan Pendidikan" description="Mata pelajaran ditarik langsung dari Struktur Kurikulum (bagian III.A) yang telah DITETAPKAN pada modul Kurikulum Satuan Pendidikan. Terapkan untuk membuat Mata Pelajaran operasional + draft KKTP — mengalir ke Penugasan, Jadwal, Jurnal, dan Nilai & Rapor.">
+      {loading ? <FullPageSpinner /> : !struktur ? (
+        <div className="flex items-start gap-3 rounded-[12px] bg-[var(--color-gold-soft)] p-3.5 text-[13px] text-[var(--color-ink)]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-gold)]" />
+          <span>Belum ada <strong>Struktur Kurikulum</strong> yang ditetapkan untuk unit ini. Susun &amp; tetapkan bagian <strong>III.A Struktur Kurikulum</strong> di menu <Link to="/pembelajaran/kurikulum-satuan" className="font-medium text-[var(--color-navy)] hover:underline">Kurikulum Satuan Pendidikan</Link> terlebih dahulu.</span>
+        </div>
+      ) : mapelList.length === 0 ? (
+        <p className="text-sm text-[var(--color-ink-soft)]">Struktur Kurikulum yang ditetapkan (v{struktur.versi}) belum memuat baris mata pelajaran.</p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            {mapelList.map((m, i) => (
+              <Badge key={i} color={KELOMPOK_BADGE[m.kelompok] || 'neutral'}>{m.nama}</Badge>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--color-ink-soft)]">
+            {Object.entries(KELOMPOK_LABEL_AKD).map(([k, v]) => (
+              <span key={k} className="inline-flex items-center gap-1"><Badge color={KELOMPOK_BADGE[k]}>{v}</Badge></span>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-3">
+            <p className="text-xs text-[var(--color-ink-soft)]">{mapelList.length} mapel dari Struktur Kurikulum ditetapkan (v{struktur.versi}). Draft KKTP dibuat untuk TA &amp; semester yang dipilih di atas halaman. Ulang aman (tak menggandakan).</p>
+            {canKelola && <Button onClick={terapkan} disabled={applying}><RefreshCw className="h-4 w-4" /> {applying ? 'Menerapkan…' : 'Terapkan ke Mata Pelajaran & KKTP'}</Button>}
+          </div>
+        </div>
       )}
     </SectionCard>
   )
@@ -1234,7 +1213,7 @@ function KurikulumTab({ ctx }) {
   if (!effSchoolId) return <NeedUnit />
   return (
     <div className="flex flex-col gap-4">
-      <StrukturMapelSection ctx={ctx} onApplied={load} />
+      <IntegrasiKospSection ctx={ctx} onApplied={load} />
       <div className="flex justify-end"><Button onClick={() => { setEditing(null); setOpen(true) }}><Plus className="h-4 w-4" /> Tambah CP/KKTP</Button></div>
       <SectionCard title="Kurikulum & KKTP" description="Capaian Pembelajaran / TP & Kriteria Ketercapaian Tujuan Pembelajaran (KKTP) per mata pelajaran. Klik 'Pantau Progres' untuk mencatat progres siswa per CP.">
         {loading ? <FullPageSpinner /> : rows.length === 0 ? (

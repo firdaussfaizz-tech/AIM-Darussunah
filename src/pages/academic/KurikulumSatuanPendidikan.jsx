@@ -52,7 +52,7 @@ const KSP_OUTLINE = [
   {
     bab: 'Bab III — Pengorganisasian Pembelajaran', ket: 'Struktur & muatan kurikulum',
     items: [
-      { kode: 'III.A', judul: 'Struktur Kurikulum', tipe: 'struktur', petunjuk: 'Isi tabel struktur: tiap baris satu mata pelajaran (muatan Nasional/Merdeka + Islam Plus + mulok), tiap kolom kelas diisi alokasi JP per minggu. Jumlah Jam terhitung otomatis.' },
+      { kode: 'III.A', judul: 'Struktur Kurikulum', tipe: 'struktur', petunjuk: 'Mengikuti Permendikdasmen No. 13 Tahun 2025 (Lampiran II). Tiap baris satu mata pelajaran, dikelompokkan: Mapel Wajib, Islam Plus, Pilihan, dan Muatan Lokal. Isi alokasi PER TAHUN untuk Intrakurikuler dan Kokurikuler (Projek P5). Total JP/tahun, subtotal tiap kelompok, dan total keseluruhan terhitung otomatis. Mapel yang terdaftar di sini mengalir ke modul Akademik (Mata Pelajaran & KKTP) setelah bagian ini ditetapkan.' },
       { kode: 'III.B', judul: 'Muatan & Intrakurikuler', petunjuk: 'Daftar mata pelajaran (nasional + Islam Plus) beserta alokasi JP dan capaian yang diharapkan.' },
       { kode: 'III.C', judul: 'Projek Penguatan Profil Pelajar Pancasila (P5)', petunjuk: 'Tema, alokasi, dan dimensi P5 — dipadukan dengan aktualisasi nilai Islam Plus (kokurikuler).' },
       { kode: 'III.D', judul: 'Ekstrakurikuler', petunjuk: 'Program ekstrakurikuler, termasuk ekskul keislaman/Tahfidz/Bahasa Arab.' },
