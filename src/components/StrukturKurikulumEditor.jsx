@@ -214,19 +214,20 @@ function FaseTabelView({ fase, mapel, minggu }) {
         <span className="text-[12px] text-[var(--color-ink-soft)]">Minggu efektif: <b>{mgg}</b>/tahun</span>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-[13px]">
+        <table className="w-full min-w-[560px] table-fixed border-collapse text-[13px]">
+          <colgroup>
+            <col />
+            <col className="w-[88px]" /><col className="w-[88px]" /><col className="w-[76px]" />
+            <col className="w-[60px]" /><col className="w-[60px]" />
+          </colgroup>
           <thead>
-            <tr className="text-[var(--color-ink-soft)]">
-              <Th className="text-left" rowSpan={2}>Mata Pelajaran</Th>
-              <Th className="text-center" colSpan={3}>Alokasi / tahun</Th>
-              <Th className="text-center" colSpan={2}>JP / minggu (otomatis)</Th>
-            </tr>
-            <tr className="text-[var(--color-ink-soft)]">
-              <Th className="text-center">Intrakurikuler</Th>
-              <Th className="text-center">Kokurikuler</Th>
-              <Th className="text-center">Total JP</Th>
-              <Th className="text-center">Intra</Th>
-              <Th className="text-center">Koku</Th>
+            <tr className="align-bottom text-[var(--color-ink-soft)]">
+              <Th className="text-left">Mata Pelajaran</Th>
+              <Th className="text-center leading-tight">Intrakurikuler<br />/ tahun</Th>
+              <Th className="text-center leading-tight">Kokurikuler<br />/ tahun</Th>
+              <Th className="text-center leading-tight">Total JP<br />/ tahun</Th>
+              <Th className="text-center leading-tight">Intra<br />/ mgg</Th>
+              <Th className="text-center leading-tight">Koku<br />/ mgg</Th>
             </tr>
           </thead>
           <tbody>
@@ -301,7 +302,7 @@ export function StrukturKurikulumView({ konten }) {
   )
 }
 
-const inpNum = 'w-20 rounded-[6px] border border-transparent bg-transparent px-1 py-1 text-center text-[13px] focus:border-[var(--color-navy)] focus:bg-white focus:outline-none'
+const inpNum = 'w-full rounded-[6px] border border-transparent bg-transparent px-1 py-1 text-center text-[13px] focus:border-[var(--color-navy)] focus:bg-white focus:outline-none'
 
 // Satu tabel editor untuk SATU fase (gaya Permendikdasmen: kelompok + subtotal + total).
 function FaseEditorTable({ jenjang, fase, entry, api }) {
@@ -319,20 +320,22 @@ function FaseEditorTable({ jenjang, fase, entry, api }) {
         </label>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-[13px]">
+        <table className="w-full min-w-[600px] table-fixed border-collapse text-[13px]">
+          <colgroup>
+            <col />
+            <col className="w-[92px]" /><col className="w-[92px]" /><col className="w-[76px]" />
+            <col className="w-[60px]" /><col className="w-[60px]" />
+            <col className="w-[40px]" />
+          </colgroup>
           <thead>
-            <tr className="text-[var(--color-ink-soft)]">
-              <Th className="text-left" rowSpan={2}>Mata Pelajaran</Th>
-              <Th className="text-center" colSpan={3}>Alokasi / tahun</Th>
-              <Th className="text-center" colSpan={2}>JP / minggu (otomatis)</Th>
-              <th className="border border-[var(--color-border)] px-1 py-1.5" rowSpan={2} />
-            </tr>
-            <tr className="text-[var(--color-ink-soft)]">
-              <Th className="text-center">Intrakurikuler</Th>
-              <Th className="text-center">Kokurikuler</Th>
-              <Th className="text-center">Total JP</Th>
-              <Th className="text-center">Intra</Th>
-              <Th className="text-center">Koku</Th>
+            <tr className="align-bottom text-[var(--color-ink-soft)]">
+              <Th className="text-left">Mata Pelajaran</Th>
+              <Th className="text-center leading-tight">Intrakurikuler<br />/ tahun</Th>
+              <Th className="text-center leading-tight">Kokurikuler<br />/ tahun</Th>
+              <Th className="text-center leading-tight">Total JP<br />/ tahun</Th>
+              <Th className="text-center leading-tight">Intra<br />/ mgg</Th>
+              <Th className="text-center leading-tight">Koku<br />/ mgg</Th>
+              <th className="border border-[var(--color-border)] px-1 py-1.5" />
             </tr>
           </thead>
           <tbody>
@@ -357,7 +360,7 @@ function FaseEditorTable({ jenjang, fase, entry, api }) {
                       <tr key={i}>
                         <td className="border border-[var(--color-border)] p-1">
                           <input value={m.nama} onChange={(e) => api.setNama(jenjang, fase, i, e.target.value)} placeholder="Nama mapel…"
-                            className="w-full min-w-[170px] rounded-[8px] border border-transparent bg-transparent px-2 py-1 text-[13px] focus:border-[var(--color-navy)] focus:bg-white focus:outline-none" />
+                            className="w-full rounded-[8px] border border-transparent bg-transparent px-2 py-1 text-[13px] focus:border-[var(--color-navy)] focus:bg-white focus:outline-none" />
                         </td>
                         <td className="border border-[var(--color-border)] p-0.5 text-center">
                           <input type="number" min="0" inputMode="numeric" value={m.intra || ''} onChange={(e) => api.setJP(jenjang, fase, i, 'intra', e.target.value)} className={inpNum} />
