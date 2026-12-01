@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react'
+import { useEffect, useState, useCallback, useMemo, Fragment } from 'react'
 import { useParams, Navigate, Link, useNavigate } from 'react-router-dom'
 import { CalendarRange, ClipboardList, BookOpen, Users, GraduationCap, Plus, Pencil, Trash2, Upload, FileText, CheckCircle2, ShieldAlert, Award, ExternalLink, Printer, AlertTriangle, CalendarDays, UserPlus, ClipboardCheck, RefreshCw, LineChart, ChevronDown } from 'lucide-react'
 import { supabase } from '../../lib/supabaseClient'
@@ -245,40 +245,51 @@ function MapelTab({ ctx }) {
   }, [effSchoolId])
   useEffect(() => { load() }, [load])
   const del = async (r) => { if (!confirm(`Hapus mapel "${r.nama}"?`)) return; const { error } = await supabase.from('mata_pelajaran').delete().eq('id', r.id); if (error) { alert('Gagal: ' + error.message); return } load() }
+  const [openMapel, setOpenMapel] = useState(() => new Set())
+  const toggleMapel = (id) => setOpenMapel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   if (!effSchoolId) return <NeedUnit />
   return (
     <div className="flex flex-col gap-4">
       <TarikStrukturMapel ctx={ctx} onApplied={load} />
       <div className="flex justify-end"><Button onClick={() => { setEditing(null); setOpen(true) }}><Plus className="h-4 w-4" /> Tambah Mapel</Button></div>
-      <SectionCard title="Mata Pelajaran" description="Daftar mata pelajaran unit ini (per fase) beserta kelompok, alokasi JP, dan guru pengampu — dipakai di Penugasan, Jadwal, Jurnal, Kurikulum, dan Nilai & Rapor.">
+      <SectionCard title="Mata Pelajaran" description="Daftar mata pelajaran unit ini (per fase) beserta kelompok dan guru pengampu. Klik satu baris untuk melihat alokasi JP lengkap. Dipakai di Penugasan, Jadwal, Jurnal, Kurikulum, dan Nilai & Rapor.">
         {loading ? <FullPageSpinner /> : rows.length === 0 ? (
           <EmptyState icon={BookOpen} title="Belum ada mata pelajaran" description="Tarik dari Struktur Kurikulum di atas, atau tambahkan manual." />
         ) : (
-          <Table columns={['Mata Pelajaran', 'Fase', 'Kelompok', 'Alokasi JP', 'Guru Pengampu', '']}>
-            {rows.map((r) => (
-              <Tr key={r.id}>
-                <Td className="font-medium">{faseStrip(r.nama, r.fase)}</Td>
-                <Td>{r.fase ? <Badge color="neutral">Fase {r.fase}</Badge> : <span className="text-[var(--color-ink-soft)]">—</span>}</Td>
-                <Td>{r.kelompok ? <Badge color={KELOMPOK_BADGE[r.kelompok] || 'neutral'}>{KELOMPOK_LABEL_AKD[r.kelompok] || r.kelompok}</Badge> : <span className="text-[var(--color-ink-soft)]">—</span>}</Td>
-                <Td>
-                  {(r.jp_intra != null || r.jp_koku != null) ? (
-                    <div className="text-xs leading-tight">
-                      <div className="text-[var(--color-ink)]">{r.jp_intra || 0}+{r.jp_koku || 0} = <b>{(r.jp_intra || 0) + (r.jp_koku || 0)}</b> JP/th</div>
-                      <div className="text-[var(--color-ink-soft)]">≈ {jpPerMgg(r.jp_intra, r.minggu)}+{jpPerMgg(r.jp_koku, r.minggu)} JP/mg</div>
-                    </div>
-                  ) : <span className="text-[var(--color-ink-soft)]">—</span>}
-                </Td>
-                <Td className="text-[var(--color-ink-soft)]">
-                  {(pengampuMap[r.id] && pengampuMap[r.id].length)
-                    ? pengampuMap[r.id].map((g) => g.nama).join(', ')
-                    : <span className="text-[var(--color-gold)]">Belum ada pengampu</span>}
-                </Td>
-                <Td><div className="flex justify-end gap-1.5">
-                  <button onClick={() => { setEditing(r); setOpen(true) }} className="text-[var(--color-ink-soft)] hover:text-[var(--color-navy)]"><Pencil className="h-4 w-4" /></button>
-                  <button onClick={() => del(r)} className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]"><Trash2 className="h-4 w-4" /></button>
-                </div></Td>
-              </Tr>
-            ))}
+          <Table columns={['Mata Pelajaran', 'Fase', 'Kelompok', 'Guru Pengampu', '']}>
+            {rows.map((r) => {
+              const isOpen = openMapel.has(r.id)
+              return (
+                <Fragment key={r.id}>
+                  <Tr onClick={() => toggleMapel(r.id)}>
+                    <Td className="font-medium">
+                      <span className="inline-flex items-center gap-2">
+                        <ChevronDown className={`h-4 w-4 shrink-0 text-[var(--color-ink-soft)] transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                        {faseStrip(r.nama, r.fase)}
+                      </span>
+                    </Td>
+                    <Td>{r.fase ? <Badge color="neutral">Fase {r.fase}</Badge> : <span className="text-[var(--color-ink-soft)]">—</span>}</Td>
+                    <Td>{r.kelompok ? <Badge color={KELOMPOK_BADGE[r.kelompok] || 'neutral'}>{KELOMPOK_LABEL_AKD[r.kelompok] || r.kelompok}</Badge> : <span className="text-[var(--color-ink-soft)]">—</span>}</Td>
+                    <Td className="text-[var(--color-ink-soft)]">
+                      {(pengampuMap[r.id] && pengampuMap[r.id].length)
+                        ? pengampuMap[r.id].map((g) => g.nama).join(', ')
+                        : <span className="text-[var(--color-gold)]">Belum ada pengampu</span>}
+                    </Td>
+                    <Td>
+                      <div className="flex justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+                        <button onClick={() => { setEditing(r); setOpen(true) }} className="text-[var(--color-ink-soft)] hover:text-[var(--color-navy)]"><Pencil className="h-4 w-4" /></button>
+                        <button onClick={() => del(r)} className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]"><Trash2 className="h-4 w-4" /></button>
+                      </div>
+                    </Td>
+                  </Tr>
+                  {isOpen && (
+                    <Tr>
+                      <Td colSpan={5} className="bg-[var(--color-paper)]"><MapelDetailTable r={r} /></Td>
+                    </Tr>
+                  )}
+                </Fragment>
+              )
+            })}
           </Table>
         )}
       </SectionCard>
@@ -1195,6 +1206,55 @@ const FASE_LIST = ['A', 'B', 'C', 'D', 'E', 'F']
 const faseStrip = (nama, fase) => (fase && nama?.endsWith(` Fase ${fase}`) ? nama.slice(0, -(` Fase ${fase}`).length) : (nama || '—'))
 // JP per minggu = alokasi/tahun ÷ minggu efektif (tampilan).
 const jpPerMgg = (n, minggu) => { const mg = Number(minggu) || 36; return n ? (Math.round((Number(n) / mg) * 100) / 100).toLocaleString('id-ID') : '0' }
+
+// Detail alokasi JP satu mapel — tabel lengkap gaya Struktur Kurikulum
+// (Per tahun & Per minggu × Intrakurikuler/Kokurikuler/Total). Muncul saat baris diklik.
+function MapelDetailTable({ r }) {
+  const hasJp = r.jp_intra != null || r.jp_koku != null
+  const mg = Number(r.minggu) || 36
+  const it = r.jp_intra || 0; const kk = r.jp_koku || 0
+  const C = 'border border-[var(--color-border)] px-2 py-1.5'
+  return (
+    <div className="py-1">
+      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--color-ink-soft)]">
+        <span>Mata Pelajaran: <b className="text-[var(--color-ink)]">{faseStrip(r.nama, r.fase)}</b></span>
+        {r.fase && <span>· Fase <b className="text-[var(--color-ink)]">{r.fase}</b></span>}
+        {r.kelompok && <span>· Kelompok <b className="text-[var(--color-ink)]">{KELOMPOK_LABEL_AKD[r.kelompok] || r.kelompok}</b></span>}
+        <span>· Minggu efektif <b className="text-[var(--color-ink)]">{mg}</b>/tahun</span>
+      </div>
+      {hasJp ? (
+        <div className="overflow-x-auto">
+          <table className="w-full max-w-lg border-collapse text-[13px]">
+            <thead>
+              <tr className="text-[var(--color-ink-soft)]">
+                <th className={`${C} text-left`}>Alokasi</th>
+                <th className={`${C} text-center`}>Intrakurikuler</th>
+                <th className={`${C} text-center`}>Kokurikuler</th>
+                <th className={`${C} text-center`}>Total JP</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td className={`${C} font-medium`}>Per tahun</td>
+                <td className={`${C} text-center`}>{it}</td>
+                <td className={`${C} text-center`}>{kk}</td>
+                <td className={`${C} text-center font-semibold`}>{it + kk}</td>
+              </tr>
+              <tr>
+                <td className={`${C} font-medium`}>Per minggu</td>
+                <td className={`${C} text-center text-[var(--color-ink-soft)]`}>{jpPerMgg(it, mg)}</td>
+                <td className={`${C} text-center text-[var(--color-ink-soft)]`}>{jpPerMgg(kk, mg)}</td>
+                <td className={`${C} text-center text-[var(--color-ink-soft)]`}>{jpPerMgg(it + kk, mg)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="text-[13px] text-[var(--color-ink-soft)]">Belum ada data alokasi JP. Tarik dari <strong>Struktur Kurikulum</strong> di atas, atau isi lewat tombol <strong>Ubah</strong>.</p>
+      )}
+    </div>
+  )
+}
 
 // Tarik Mata Pelajaran dari Struktur Kurikulum (bagian III.A KOSP) yang telah
 // DITETAPKAN → daftar Mata Pelajaran PER FASE, lengkap kelompok & alokasi JP.
