@@ -27,8 +27,11 @@ export const DEFAULT_BEBAN_KERJA_SETTINGS = {
   kapasitas_jam_kerja: 37,
   beban_mengajar_maks: 40,
   beban_mengajar_min: 24,
-  ambang_longgar: 0.7,
-  ambang_padat: 0.9,
+  // Klasifikasi berbasis SISA JAM KERJA (bukan rasio). Zona "Wajar" = sekitar
+  // jam ideal (mis. 4 jam untuk perencanaan/penilaian/pendampingan): sisa DI
+  // ATAS batas atas = Longgar, DI BAWAH batas bawah = Padat, di antaranya Wajar.
+  sisa_wajar_atas: 4.5,
+  sisa_wajar_bawah: 3.5,
   durasi_jp_sd: 35,
   durasi_jp_smp: 40,
   durasi_jp_sma: 45,
@@ -113,12 +116,15 @@ export function hitungBebanKerja({
   const sisaJamKerja = kapasitas - totalJamTerpakai
   const utilisasi = kapasitas > 0 ? totalJamTerpakai / kapasitas : 0
 
-  const ambangPadat = Number(settings.ambang_padat) || DEFAULT_BEBAN_KERJA_SETTINGS.ambang_padat
-  const ambangLonggar = Number(settings.ambang_longgar) || DEFAULT_BEBAN_KERJA_SETTINGS.ambang_longgar
+  // Status berdasarkan SISA JAM KERJA (bukan rasio): zona "Wajar" di sekitar jam
+  // ideal. Sisa di atas batas atas → Longgar (banyak waktu luang); di bawah batas
+  // bawah → Padat; melebihi kapasitas (sisa negatif) → status khusus.
+  const sisaWajarAtas = settings.sisa_wajar_atas != null ? Number(settings.sisa_wajar_atas) : DEFAULT_BEBAN_KERJA_SETTINGS.sisa_wajar_atas
+  const sisaWajarBawah = settings.sisa_wajar_bawah != null ? Number(settings.sisa_wajar_bawah) : DEFAULT_BEBAN_KERJA_SETTINGS.sisa_wajar_bawah
   let status = 'Wajar'
   if (utilisasi > 1) status = 'Melebihi kapasitas'
-  else if (utilisasi >= ambangPadat) status = 'Padat'
-  else if (utilisasi < ambangLonggar) status = 'Longgar'
+  else if (sisaJamKerja > sisaWajarAtas) status = 'Longgar'
+  else if (sisaJamKerja < sisaWajarBawah) status = 'Padat'
 
   return {
     durasiJp,

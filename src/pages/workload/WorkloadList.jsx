@@ -294,8 +294,8 @@ const SETTINGS_FIELDS = [
   ['kapasitas_jam_kerja', 'Kapasitas Jam Kerja (jam/mg)'],
   ['beban_mengajar_min', 'Beban Mengajar Minimal (JP/mg)'],
   ['beban_mengajar_maks', 'Beban Mengajar Maksimal (JP/mg)'],
-  ['ambang_longgar', 'Ambang Utilisasi "Longgar" (rasio, mis. 0.7)'],
-  ['ambang_padat', 'Ambang Utilisasi "Padat" (rasio, mis. 0.9)'],
+  ['sisa_wajar_atas', 'Batas "Wajar" Atas — sisa jam/mg (di atasnya = Longgar)'],
+  ['sisa_wajar_bawah', 'Batas "Wajar" Bawah — sisa jam/mg (di bawahnya = Padat)'],
   ['durasi_jp_sd', 'Durasi 1 JP — SD (menit)'],
   ['durasi_jp_smp', 'Durasi 1 JP — SMP (menit)'],
   ['durasi_jp_sma', 'Durasi 1 JP — SMA (menit)'],
@@ -341,7 +341,7 @@ function BebanKerjaSettingsModal({ open, settings, settingsRow, onClose, onSaved
             />
           ))}
         </div>
-        <p className="text-xs text-[var(--color-ink-soft)]">Mengacu pada Analisis Beban Kerja YPI Darussunah (FRM-SDM-02). Perubahan berlaku langsung tanpa deploy ulang.</p>
+        <p className="text-xs text-[var(--color-ink-soft)]">Status dinilai dari <strong>sisa jam kerja</strong>: sisa di atas batas atas = <strong>Longgar</strong>, di bawah batas bawah = <strong>Padat</strong>, di antaranya = <strong>Wajar</strong> (sisa negatif = Melebihi kapasitas). Jam sisa ini untuk perencanaan, penilaian, dan pendampingan. Mengacu Analisis Beban Kerja YPI Darussunah (FRM-SDM-02). Perubahan berlaku langsung tanpa deploy ulang.</p>
         {error && <p className="rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-sm text-[var(--color-danger)]">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onClose}>Batal</Button>
