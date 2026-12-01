@@ -1210,9 +1210,10 @@ const jpPerMgg = (n, minggu) => { const mg = Number(minggu) || 36; return n ? (M
 // Detail alokasi JP satu mapel — tabel lengkap gaya Struktur Kurikulum
 // (Per tahun & Per minggu × Intrakurikuler/Kokurikuler/Total). Muncul saat baris diklik.
 function MapelDetailTable({ r }) {
-  const hasJp = r.jp_intra != null || r.jp_koku != null
-  const mg = Number(r.minggu) || 36
-  const it = r.jp_intra || 0; const kk = r.jp_koku || 0
+  // Utamakan rincian PER KELAS (alokasi jsonb dari struktur); fallback ke kolom tunggal lama.
+  const alok = (Array.isArray(r.alokasi) && r.alokasi.length)
+    ? r.alokasi
+    : ((r.jp_intra != null || r.jp_koku != null) ? [{ kelas: '—', minggu: r.minggu, intra: r.jp_intra, koku: r.jp_koku }] : [])
   const C = 'border border-[var(--color-border)] px-2 py-1.5'
   return (
     <div className="py-1">
@@ -1220,32 +1221,36 @@ function MapelDetailTable({ r }) {
         <span>Mata Pelajaran: <b className="text-[var(--color-ink)]">{faseStrip(r.nama, r.fase)}</b></span>
         {r.fase && <span>· Fase <b className="text-[var(--color-ink)]">{r.fase}</b></span>}
         {r.kelompok && <span>· Kelompok <b className="text-[var(--color-ink)]">{KELOMPOK_LABEL_AKD[r.kelompok] || r.kelompok}</b></span>}
-        <span>· Minggu efektif <b className="text-[var(--color-ink)]">{mg}</b>/tahun</span>
       </div>
-      {hasJp ? (
+      {alok.length ? (
         <div className="overflow-x-auto">
-          <table className="w-full max-w-lg border-collapse text-[13px]">
+          <table className="w-full max-w-2xl border-collapse text-[13px]">
             <thead>
               <tr className="text-[var(--color-ink-soft)]">
-                <th className={`${C} text-left`}>Alokasi</th>
-                <th className={`${C} text-center`}>Intrakurikuler</th>
-                <th className={`${C} text-center`}>Kokurikuler</th>
-                <th className={`${C} text-center`}>Total JP</th>
+                <th className={`${C} text-left`}>Kelas</th>
+                <th className={`${C} text-center`}>Minggu efektif</th>
+                <th className={`${C} text-center`}>Intrakurikuler/th</th>
+                <th className={`${C} text-center`}>Kokurikuler/th</th>
+                <th className={`${C} text-center`}>Total JP/th</th>
+                <th className={`${C} text-center`}>Intra/mg</th>
+                <th className={`${C} text-center`}>Koku/mg</th>
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <td className={`${C} font-medium`}>Per tahun</td>
-                <td className={`${C} text-center`}>{it}</td>
-                <td className={`${C} text-center`}>{kk}</td>
-                <td className={`${C} text-center font-semibold`}>{it + kk}</td>
-              </tr>
-              <tr>
-                <td className={`${C} font-medium`}>Per minggu</td>
-                <td className={`${C} text-center text-[var(--color-ink-soft)]`}>{jpPerMgg(it, mg)}</td>
-                <td className={`${C} text-center text-[var(--color-ink-soft)]`}>{jpPerMgg(kk, mg)}</td>
-                <td className={`${C} text-center text-[var(--color-ink-soft)]`}>{jpPerMgg(it + kk, mg)}</td>
-              </tr>
+              {alok.map((a, idx) => {
+                const it = Number(a.intra) || 0; const kk = Number(a.koku) || 0; const mg = Number(a.minggu) || 36
+                return (
+                  <tr key={idx}>
+                    <td className={`${C} font-medium`}>{a.kelas || '—'}</td>
+                    <td className={`${C} text-center text-[var(--color-ink-soft)]`}>{mg}</td>
+                    <td className={`${C} text-center`}>{it}</td>
+                    <td className={`${C} text-center`}>{kk}</td>
+                    <td className={`${C} text-center font-semibold`}>{it + kk}</td>
+                    <td className={`${C} text-center text-[var(--color-ink-soft)]`}>{jpPerMgg(it, mg)}</td>
+                    <td className={`${C} text-center text-[var(--color-ink-soft)]`}>{jpPerMgg(kk, mg)}</td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -1283,7 +1288,7 @@ function TarikStrukturMapel({ ctx, onApplied }) {
     setApplying(true)
     const { data, error } = await supabase.rpc('tarik_mapel_dari_struktur', {
       p_school_id: effSchoolId,
-      p_mapel: rows.map((r) => ({ nama: r.nama, fase: r.fase, kelompok: r.kelompok, intra: r.intra, koku: r.koku, minggu: r.minggu })),
+      p_mapel: rows.map((r) => ({ nama: r.nama, fase: r.fase, kelompok: r.kelompok, alokasi: r.alokasi })),
     })
     setApplying(false)
     if (error) { alert('Gagal: ' + error.message); return }
