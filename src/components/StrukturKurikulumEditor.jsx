@@ -172,19 +172,26 @@ export function ringkasStruktur(konten) {
   return `Tabel struktur · jenjang: ${d.jenjang.join(', ') || '—'} · ${n} baris mapel`
 }
 
-// Daftar mata pelajaran unik (lintas jenjang/fase) untuk INTEGRASI ke Akademik
-// (membuat mata_pelajaran operasional + draft KKTP dari KOSP yang ditetapkan).
-export function strukturMapelList(konten) {
+// Daftar mata pelajaran PER FASE untuk INTEGRASI ke modul Mata Pelajaran
+// (satu baris per fase, lengkap kelompok & alokasi JP/tahun + minggu efektif).
+// Dedup per (fase, nama); tidak menggabungkan mapel yang sama antar-fase.
+export function strukturMapelRows(konten) {
   const d = parseStruktur(konten)
   if (!d) return []
-  const seen = new Set(); const out = []
-  for (const { m } of eachFaseMapel(d)) {
-    const nama = (m.nama || '').trim()
-    if (!nama) continue
-    const key = nama.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    out.push({ nama, kelompok: KELOMPOK_SET.has(m.kelompok) ? m.kelompok : 'wajib' })
+  const out = []; const seen = new Set()
+  for (const j of JENJANG_ORDER) {
+    for (const f of faseList(j)) {
+      const t = d.tabel[j]?.[f]
+      const mgg = mingguOf(t)
+      for (const m of (t?.mapel || [])) {
+        const nama = (m.nama || '').trim()
+        if (!nama) continue
+        const key = `${f}::${nama.toLowerCase()}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        out.push({ nama, fase: f, kelompok: KELOMPOK_SET.has(m.kelompok) ? m.kelompok : 'wajib', intra: numJP(m.intra), koku: numJP(m.koku), minggu: mgg })
+      }
+    }
   }
   return out
 }
