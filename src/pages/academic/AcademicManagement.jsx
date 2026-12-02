@@ -138,6 +138,18 @@ function NeedUnit() {
   return <p className="text-sm text-[var(--color-ink-soft)]">Pilih unit &amp; tahun ajaran lebih dulu.</p>
 }
 
+// Pemetaan kelas (Romawi, bisa rentang "I–II") → nomor tingkat untuk mencocokkan
+// alokasi JP struktur dengan rombel (rombel.tingkat berupa angka "1".."12").
+const ROMAN_NUM = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10, XI: 11, XII: 12 }
+function kelasToTingkat(kelas) {
+  if (!kelas) return []
+  const parts = String(kelas).split(/[–—-]/).map((s) => s.trim()).filter(Boolean)
+  const nums = parts.map((p) => ROMAN_NUM[p.toUpperCase()]).filter(Boolean)
+  if (nums.length >= 2) { const out = []; for (let n = nums[0]; n <= nums[nums.length - 1]; n++) out.push(n); return out }
+  return nums
+}
+function tingkatNum(t) { const s = String(t || '').trim(); if (/^\d+$/.test(s)) return Number(s); return ROMAN_NUM[s.toUpperCase()] || null }
+
 // =========================================================================
 // DASHBOARD
 // =========================================================================
@@ -378,12 +390,13 @@ function MapelModal({ open, effSchoolId, guru, editing, onClose, onSaved }) {
 // PENUGASAN MENGAJAR
 // =========================================================================
 function PenugasanTab({ ctx }) {
-  const { effSchoolId, tahunId, semester } = ctx
+  const { effSchoolId, tahunId, semester, isManager } = ctx
   const { rombel, mapel, guru } = useAcademicLists(effSchoolId, tahunId)
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState(null)
+  const [genP, setGenP] = useState(false)
 
   const load = useCallback(async () => {
     if (!effSchoolId || !tahunId) { setRows([]); setLoading(false); return }
@@ -397,6 +410,57 @@ function PenugasanTab({ ctx }) {
   useEffect(() => { load() }, [load])
 
   const del = async (r) => { if (!confirm('Hapus penugasan ini?')) return; await supabase.from('penugasan_mengajar').delete().eq('id', r.id); load() }
+
+  // Buat/segarkan penugasan dari daftar Mata Pelajaran (alokasi JP + pengampu).
+  // JP/minggu = Intrakurikuler alokasi ÷ minggu (per kelas). Fase/kelas dipetakan
+  // ke rombel (tingkat). Guru diisi hanya bila pengampu tunggal. Idempoten.
+  const buatPenugasanDariMapel = async () => {
+    if (!effSchoolId || !tahunId) return
+    if (!confirm('Buat/segarkan penugasan dari semua Mata Pelajaran beralokasi?\n\nJP/minggu diambil dari Intrakurikuler alokasi per kelas, dipetakan ke rombel tiap tingkat. Guru diisi otomatis hanya bila pengampunya tunggal. Aman diulang (JP diperbarui, guru manual dipertahankan).')) return
+    setGenP(true)
+    try {
+      const { data: mps } = await supabase.from('mata_pelajaran').select('id, nama, fase, alokasi').eq('school_id', effSchoolId)
+      const withAlok = (mps || []).filter((m) => Array.isArray(m.alokasi) && m.alokasi.length)
+      if (withAlok.length === 0) { alert('Belum ada Mata Pelajaran dengan alokasi JP. Tarik dulu dari Struktur Kurikulum (modul Mata Pelajaran).'); setGenP(false); return }
+      const ids = withAlok.map((m) => m.id)
+      const { data: pg } = await supabase.from('mapel_pengampu').select('mata_pelajaran_id, employee_id').in('mata_pelajaran_id', ids)
+      const pengampuBy = {}
+      for (const p of pg || []) (pengampuBy[p.mata_pelajaran_id] ||= []).push(p.employee_id)
+      const rombelByTingkat = {}
+      for (const r of rombel) { const tn = tingkatNum(r.tingkat); if (tn != null) (rombelByTingkat[tn] ||= []).push(r) }
+      const existBy = {}
+      for (const r of rows) existBy[`${r.mata_pelajaran_id}::${r.rombel_id}`] = r
+      const toInsert = []; const toUpdate = []; const tingkatTanpaRombel = new Set()
+      for (const m of withAlok) {
+        const sole = (pengampuBy[m.id] && pengampuBy[m.id].length === 1) ? pengampuBy[m.id][0] : null
+        for (const a of m.alokasi) {
+          const jpmg = Math.round((Number(a.intra) || 0) / (Number(a.minggu) || 36))
+          if (!jpmg) continue
+          for (const tk of kelasToTingkat(a.kelas)) {
+            const rbs = rombelByTingkat[tk] || []
+            if (rbs.length === 0) { tingkatTanpaRombel.add(tk); continue }
+            for (const rb of rbs) {
+              const ex = existBy[`${m.id}::${rb.id}`]
+              if (!ex) {
+                toInsert.push({ school_id: effSchoolId, tahun_ajaran_id: tahunId, semester, mata_pelajaran_id: m.id, rombel_id: rb.id, jam_per_minggu: jpmg, employee_id: sole, keterangan: 'Otomatis dari Mapel' })
+              } else {
+                const patch = { jam_per_minggu: jpmg }
+                if (!ex.employee_id && sole) patch.employee_id = sole
+                toUpdate.push({ id: ex.id, patch })
+              }
+            }
+          }
+        }
+      }
+      if (toInsert.length) { const { error } = await supabase.from('penugasan_mengajar').insert(toInsert); if (error) throw error }
+      let nUpd = 0
+      for (const u of toUpdate) { const { error } = await supabase.from('penugasan_mengajar').update(u.patch).eq('id', u.id); if (error) throw error; nUpd++ }
+      const catatan = tingkatTanpaRombel.size ? `\n\nCatatan: tingkat ${[...tingkatTanpaRombel].sort((x, y) => x - y).join(', ')} belum punya rombel — buat rombelnya di Kesiswaan agar lengkap.` : ''
+      alert(`Selesai. ${toInsert.length} penugasan dibuat, ${nUpd} diperbarui.\nGuru dikosongkan untuk mapel dengan >1 pengampu — lengkapi lewat Ubah.${catatan}`)
+      load()
+    } catch (e) { alert('Gagal: ' + (e.message || e)) }
+    setGenP(false)
+  }
 
   // Kelompokkan penugasan per guru agar hemat tempat: nama guru tampil sekali
   // sebagai judul kelompok (dapat dilipat) + total JP; detail mapel·rombel·JP
@@ -479,6 +543,7 @@ function PenugasanTab({ ctx }) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap justify-end gap-2">
+        {isManager && <Button variant="outline" onClick={buatPenugasanDariMapel} disabled={genP}><RefreshCw className="h-4 w-4" /> {genP ? 'Memproses…' : 'Buat Penugasan dari Mapel'}</Button>}
         <Button variant="outline" onClick={() => openCetakAkd('sk_tugas_mengajar', effSchoolId, { ta: tahunId, sem: semester })} disabled={rows.length === 0}><Printer className="h-4 w-4" /> Cetak SK Pembagian Tugas</Button>
         <Button onClick={() => { setEditing(null); setOpen(true) }}><Plus className="h-4 w-4" /> Tambah Penugasan</Button>
       </div>
@@ -709,6 +774,8 @@ function JadwalTab({ ctx }) {
 
   const [allRows, setAllRows] = useState([])
   const [guruCetak, setGuruCetak] = useState('')
+  const [genJ, setGenJ] = useState(false)
+  const [hariSekolah, setHariSekolah] = useState(6) // 5=Sen–Jum, 6=Sen–Sab
 
   // Pengaturan jam pelajaran per unit (durasi JP & jam mulai KBM) — dasar
   // penghitungan jam Mulai/Selesai slot secara otomatis.
@@ -742,6 +809,65 @@ function JadwalTab({ ctx }) {
     setSavingJam(false)
     if (err) { alert('Gagal menyimpan pengaturan jam: ' + err.message); return }
     alert('Pengaturan jam tersimpan. Slot baru akan memakai jam & istirahat otomatis ini.')
+  }
+
+  // Susun jadwal otomatis dari Penugasan: tempatkan JP/minggu tiap penugasan ke
+  // grid hari×jam, hindari bentrok guru & rombel, jam dari templat. MENGGANTI
+  // seluruh slot unit/semester ini. Ruangan & penghalusan diatur manual setelah.
+  const MAKS_JP_HARI = 12
+  const susunJadwalOtomatis = async () => {
+    if (!effSchoolId || !tahunId) return
+    const durasi = Number(jamForm.jp_durasi_menit); const mulaiKbm = jamForm.jam_mulai_kbm
+    if (!durasi || !mulaiKbm) { alert('Isi dulu "Durasi per JP" dan "Jam mulai KBM" lalu Simpan Jam.'); return }
+    if (!confirm(`Susun ulang jadwal otomatis dari Penugasan (semester ${semester})?\n\nSEMUA slot jadwal unit ini akan DIGANTI. Penempatan menghindari bentrok guru & rombel; jam dihitung dari templat. Penugasan tanpa guru menghasilkan slot tanpa guru (bisa diisi lewat Ubah).`)) return
+    setGenJ(true)
+    try {
+      const { data: pns } = await supabase.from('penugasan_mengajar')
+        .select('mata_pelajaran_id, rombel_id, employee_id, jam_per_minggu')
+        .eq('school_id', effSchoolId).eq('tahun_ajaran_id', tahunId).eq('semester', semester)
+      const tasks = (pns || []).filter((p) => Number(p.jam_per_minggu) > 0)
+      if (tasks.length === 0) { alert('Belum ada penugasan dengan JP > 0. Buat penugasan dulu (tombol di tab Penugasan).'); setGenJ(false); return }
+      const days = []; for (let d = 1; d <= hariSekolah; d++) days.push(d)
+      const breaks = [
+        { start: jamForm.ist1_mulai, end: jamForm.ist1_selesai },
+        { start: jamForm.ist2_mulai, end: jamForm.ist2_selesai },
+      ]
+      const jamCache = {}
+      const jamFor = (jk) => { if (!(jk in jamCache)) jamCache[jk] = hitungJamSlot(jk, mulaiKbm, durasi, breaks) || {}; return jamCache[jk] }
+      const rombelBusy = new Set(); const guruBusy = new Set(); const dayCount = {}
+      const slots = []; let unplaced = 0
+      const ordered = [...tasks].sort((a, b) => (a.rombel_id < b.rombel_id ? -1 : a.rombel_id > b.rombel_id ? 1 : (b.jam_per_minggu - a.jam_per_minggu)))
+      for (const t of ordered) {
+        for (let p = 0; p < Number(t.jam_per_minggu); p++) {
+          let placed = false
+          const daysByLoad = [...days].sort((d1, d2) => (dayCount[`${t.rombel_id}|${d1}`] || 0) - (dayCount[`${t.rombel_id}|${d2}`] || 0))
+          for (const day of daysByLoad) {
+            if ((dayCount[`${t.rombel_id}|${day}`] || 0) >= MAKS_JP_HARI) continue
+            for (let jk = 1; jk <= MAKS_JP_HARI; jk++) {
+              if (rombelBusy.has(`${t.rombel_id}|${day}|${jk}`)) continue
+              const gKey = t.employee_id ? `${t.employee_id}|${day}|${jk}` : null
+              if (gKey && guruBusy.has(gKey)) continue
+              const jm = jamFor(jk)
+              slots.push({ school_id: effSchoolId, tahun_ajaran_id: tahunId, semester, rombel_id: t.rombel_id, hari: day, jam_ke: jk, jam_mulai: jm.mulai || null, jam_selesai: jm.selesai || null, mata_pelajaran_id: t.mata_pelajaran_id, employee_id: t.employee_id || null, ruangan_id: null, keterangan: 'Otomatis' })
+              rombelBusy.add(`${t.rombel_id}|${day}|${jk}`); if (gKey) guruBusy.add(gKey)
+              dayCount[`${t.rombel_id}|${day}`] = (dayCount[`${t.rombel_id}|${day}`] || 0) + 1
+              placed = true; break
+            }
+            if (placed) break
+          }
+          if (!placed) unplaced++
+        }
+      }
+      const { error: delErr } = await supabase.from('jadwal_pelajaran').delete().eq('school_id', effSchoolId).eq('tahun_ajaran_id', tahunId).eq('semester', semester)
+      if (delErr) throw delErr
+      for (let i = 0; i < slots.length; i += 500) {
+        const { error } = await supabase.from('jadwal_pelajaran').insert(slots.slice(i, i + 500))
+        if (error) throw error
+      }
+      alert(`Jadwal tersusun: ${slots.length} slot di ${new Set(slots.map((s) => s.rombel_id)).size} rombel.${unplaced ? `\n${unplaced} jam tak tertempat (perbanyak hari sekolah atau kurangi beban).` : ''}\nPeriksa & geser bila perlu; tambahkan ruangan lewat Ubah.`)
+      load()
+    } catch (e) { alert('Gagal menyusun jadwal: ' + (e.message || e)) }
+    setGenJ(false)
   }
 
   // Manajer memuat SELURUH slot unit (untuk deteksi bentrok lintas rombel), lalu disaring per rombel di layar.
@@ -806,6 +932,11 @@ function JadwalTab({ ctx }) {
                 {guruDiJadwal.map(([id, nm]) => <option key={id} value={id}>{nm}</option>)}
               </Select>
               <Button variant="outline" onClick={() => openCetakAkd('jadwal_guru', guruCetak, qsCetak)} disabled={!guruCetak}><Printer className="h-4 w-4" /> Cetak Jadwal Guru</Button>
+              <Select containerClassName="w-36" value={String(hariSekolah)} onChange={(e) => setHariSekolah(Number(e.target.value))}>
+                <option value="5">Senin–Jumat</option>
+                <option value="6">Senin–Sabtu</option>
+              </Select>
+              <Button variant="outline" onClick={susunJadwalOtomatis} disabled={genJ}><RefreshCw className="h-4 w-4" /> {genJ ? 'Menyusun…' : 'Susun Jadwal Otomatis'}</Button>
               <Button onClick={() => { setEditing(null); setOpen(true) }} disabled={!rombelId}><Plus className="h-4 w-4" /> Tambah Slot</Button>
             </>
           ) : (
