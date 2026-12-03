@@ -775,7 +775,7 @@ function JadwalTab({ ctx }) {
   const [allRows, setAllRows] = useState([])
   const [guruCetak, setGuruCetak] = useState('')
   const [genJ, setGenJ] = useState(false)
-  const [hariSekolah, setHariSekolah] = useState(6) // 5=Sen–Jum, 6=Sen–Sab
+  const [hariSekolah, setHariSekolah] = useState(5) // 5=Sen–Jum (KBM default), 6=Sen–Sab
 
   // Pengaturan jam pelajaran per unit (durasi JP & jam mulai KBM) — dasar
   // penghitungan jam Mulai/Selesai slot secara otomatis.
@@ -1095,7 +1095,7 @@ function JadwalModal({ open, ctx, lists, rombelId, editing, onClose, onSaved }) 
             {lists.rombel.map((r) => <option key={r.id} value={r.id}>{r.nama_rombel}</option>)}
           </Select>
           <Select label="Hari" value={f.hari || '1'} onChange={(e) => set('hari', e.target.value)}>
-            {HARI_LIST.map((h) => <option key={h.v} value={h.v}>{h.l}</option>)}
+            {HARI_LIST.filter((h) => h.v <= 5).map((h) => <option key={h.v} value={h.v}>{h.l}</option>)}
           </Select>
         </div>
         <div className="grid grid-cols-3 gap-3">
