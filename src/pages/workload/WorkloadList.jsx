@@ -1,12 +1,96 @@
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Activity, Pencil, Settings2, Info } from 'lucide-react'
+import { Activity, Pencil, Settings2, Info, AlertTriangle, TrendingUp } from 'lucide-react'
 import { supabase } from '../../lib/supabaseClient'
 import { useAuth } from '../../context/AuthContext'
-import { PageHeader, Card, SectionCard, Button, Badge, Table, Tr, Td, Select, Input, Textarea, Modal, EmptyState, FullPageSpinner } from '../../components/ui'
+import { PageHeader, Card, SectionCard, StatCard, Button, Badge, Table, Tr, Td, Select, Input, Textarea, Modal, EmptyState, FullPageSpinner } from '../../components/ui'
 import { hitungBebanKerja, DEFAULT_BEBAN_KERJA_SETTINGS, STATUS_BADGE_COLOR_BEBAN_KERJA } from '../../lib/workload'
 
 const jam = (n) => `${Number(n || 0).toFixed(1)} jam`
+
+// Urutan & warna status untuk sebaran (rendah → tinggi beban).
+const STATUS_ORDER = ['Longgar', 'Wajar', 'Padat', 'Melebihi kapasitas']
+const STATUS_SEG = {
+  Longgar: '#8FA6C4',
+  Wajar: 'var(--color-success)',
+  Padat: 'var(--color-gold)',
+  'Melebihi kapasitas': 'var(--color-danger)',
+}
+
+// Detail lengkap beban kerja satu pegawai (read-only), dibuka saat baris diklik.
+function DetailBebanKerjaModal({ row, onClose, onEdit }) {
+  if (!row) return null
+  const { employee: e, beban, hasil } = row
+  return (
+    <Modal open={!!row} onClose={onClose} title={`Beban Kerja — ${e.nama}`} width="max-w-2xl">
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <Card className="bg-[var(--color-navy-50)]">
+            <p className="text-[12px] font-medium text-[var(--color-ink-soft)]">Utilisasi</p>
+            <p className="mt-0.5 font-[family-name:var(--font-display)] text-[26px] font-semibold text-[var(--color-navy)]">{Math.round(hasil.utilisasi * 100)}%</p>
+            <Badge color={STATUS_BADGE_COLOR_BEBAN_KERJA[hasil.status] || 'neutral'}>{hasil.status}</Badge>
+          </Card>
+          <Card><p className="text-[12px] font-medium text-[var(--color-ink-soft)]">JP Mengajar</p><p className="mt-0.5 text-[20px] font-semibold text-[var(--color-ink)]">{hasil.jpMengajar} JP</p></Card>
+          <Card><p className="text-[12px] font-medium text-[var(--color-ink-soft)]">Total Terpakai</p><p className="mt-0.5 text-[20px] font-semibold text-[var(--color-ink)]">{jam(hasil.totalJamTerpakai)}</p><p className="text-[11px] text-[var(--color-ink-soft)]">dari {jam(hasil.kapasitas)}</p></Card>
+          <Card><p className="text-[12px] font-medium text-[var(--color-ink-soft)]">Sisa Jam</p><p className={`mt-0.5 text-[20px] font-semibold ${hasil.sisaJamKerja < 0 ? 'text-[var(--color-danger)]' : 'text-[var(--color-ink)]'}`}>{jam(hasil.sisaJamKerja)}</p></Card>
+        </div>
+
+        <p className="text-xs text-[var(--color-ink-soft)]">{e.schools ? `${e.schools.jenjang} — ${e.schools.nama}` : 'Kantor Yayasan'}{e.positions?.nama ? ` · ${e.positions.nama}` : ''}</p>
+
+        <SectionCard title="Rincian Komponen Beban Kerja" description="Dikonversi ke jam kerja (60 menit) per minggu — Analisis Beban Kerja YPI Darussunah (FRM-SDM-02).">
+          <Table columns={['Komponen', 'Nilai', 'Setara Jam']}>
+            <Tr><Td className="font-medium text-[var(--color-ink)]">Jam Tatap Muka</Td><Td>{hasil.jpMengajar} JP mengajar</Td><Td>{jam(hasil.jamTatapMuka)}</Td></Tr>
+            <Tr><Td className="font-medium text-[var(--color-ink)]">Jam Tugas Tambahan</Td><Td className="text-[var(--color-ink-soft)]">{hasil.rincianTugasTambahan.length === 0 ? 'Tidak ada' : hasil.rincianTugasTambahan.map((t) => `${t.nama} (${t.jp} JP)`).join(', ')}</Td><Td>{jam(hasil.jamTugasTambahan)}</Td></Tr>
+            <Tr><Td className="font-medium text-[var(--color-ink)]">Jam Manajerial Kepala Sekolah</Td><Td className="text-[var(--color-ink-soft)]">{hasil.jamManajerial > 0 ? 'Manajerial + Kewirausahaan + Supervisi (Kepmendikdasmen 221/P/2025)' : '—'}</Td><Td>{jam(hasil.jamManajerial)}</Td></Tr>
+            <Tr><Td className="font-medium text-[var(--color-ink)]">Jam Bimbingan Konseling</Td><Td className="text-[var(--color-ink-soft)]">{(hasil.siswaBimbingan > 0 || hasil.koordinatorBk) ? `${hasil.siswaBimbingan} siswa${hasil.koordinatorBk ? ' + Koordinator BK' : ''} (${hasil.jpBk} JP · Permendikbud 111/2014)` : '—'}</Td><Td>{jam(hasil.jamBk)}</Td></Tr>
+            <Tr><Td className="font-medium text-[var(--color-ink)]">Jam Ketatausahaan</Td><Td>—</Td><Td>{jam(hasil.jamKetatausahaan)}</Td></Tr>
+            <Tr><Td className="font-semibold text-[var(--color-ink)]">Total Jam Terpakai</Td><Td /><Td className="font-semibold">{jam(hasil.totalJamTerpakai)}</Td></Tr>
+            <Tr><Td className="font-medium text-[var(--color-ink)]">Kapasitas Jam Kerja</Td><Td /><Td>{jam(hasil.kapasitas)}</Td></Tr>
+            <Tr><Td className="font-semibold text-[var(--color-ink)]">Sisa Jam Kerja Efektif</Td><Td /><Td className={`font-semibold ${hasil.sisaJamKerja < 0 ? 'text-[var(--color-danger)]' : ''}`}>{jam(hasil.sisaJamKerja)}</Td></Tr>
+          </Table>
+        </SectionCard>
+
+        {beban?.catatan && <p className="rounded-md bg-[var(--color-paper)] px-3 py-2 text-xs text-[var(--color-ink-soft)]"><span className="font-medium text-[var(--color-ink)]">Catatan:</span> {beban.catatan}</p>}
+
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>Tutup</Button>
+          {onEdit && <Button type="button" onClick={() => onEdit(row)}><Pencil className="h-4 w-4" /> Ubah Data</Button>}
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+// Daftar penilaian beban kerja (perlu perhatian / longgar) — item dapat diklik.
+function PenilaianList({ title, icon: Icon, items, empty, onPick }) {
+  const shown = items.slice(0, 8)
+  const sisa = items.length - shown.length
+  return (
+    <SectionCard title={<span className="inline-flex items-center gap-2">{Icon && <Icon className="h-4 w-4 text-[var(--color-ink-soft)]" />}{title}</span>}>
+      {items.length === 0 ? (
+        <p className="py-2 text-[13px] text-[var(--color-ink-soft)]">{empty}</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-[var(--color-border)]">
+          {shown.map(({ employee: e, beban, hasil }) => (
+            <li key={e.id}>
+              <button type="button" onClick={() => onPick({ employee: e, beban, hasil })} className="flex w-full items-center justify-between gap-3 py-2 text-left hover:text-[var(--color-navy)]">
+                <span className="min-w-0">
+                  <span className="block truncate text-[13px] font-medium text-[var(--color-ink)]">{e.nama}</span>
+                  <span className="block truncate text-[11px] text-[var(--color-ink-soft)]">{e.schools ? e.schools.jenjang : 'Yayasan'}{e.positions?.nama ? ` · ${e.positions.nama}` : ''} · sisa {jam(hasil.sisaJamKerja)}</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-2">
+                  <span className="text-[13px] font-semibold text-[var(--color-ink)]">{Math.round(hasil.utilisasi * 100)}%</span>
+                  <Badge color={STATUS_BADGE_COLOR_BEBAN_KERJA[hasil.status] || 'neutral'}>{hasil.status}</Badge>
+                </span>
+              </button>
+            </li>
+          ))}
+          {sisa > 0 && <li className="py-2 text-[11px] text-[var(--color-ink-soft)]">+{sisa} pegawai lainnya</li>}
+        </ul>
+      )}
+    </SectionCard>
+  )
+}
 
 export default function WorkloadList() {
   const { isManager, employee, loading: authLoading, can, permsReady } = useAuth()
@@ -51,6 +135,7 @@ function ManagerWorkload() {
   const [loading, setLoading] = useState(true)
   const [schoolFilter, setSchoolFilter] = useState('')
   const [editEmployee, setEditEmployee] = useState(null)
+  const [detailRow, setDetailRow] = useState(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   // Shortcut dari modul Penugasan (Akademik): /beban-kerja?emp=<id> langsung
   // membuka editor beban kerja guru tsb.
@@ -116,6 +201,23 @@ function ManagerWorkload() {
     return Object.values(map).map((u) => ({ ...u, utilisasi: u.kapasitas > 0 ? u.totalTerpakai / u.kapasitas : 0 }))
   }, [rows])
 
+  // Agregat untuk dashboard beban kerja (mengikuti filter unit).
+  const jpMin = Number(settings.beban_mengajar_min) || DEFAULT_BEBAN_KERJA_SETTINGS.beban_mengajar_min
+  const jpMaks = Number(settings.beban_mengajar_maks) || DEFAULT_BEBAN_KERJA_SETTINGS.beban_mengajar_maks
+  const dash = useMemo(() => {
+    let terpakai = 0; let kapasitas = 0
+    const status = { Longgar: 0, Wajar: 0, Padat: 0, 'Melebihi kapasitas': 0 }
+    let jtmKurang = 0; let jtmLebih = 0
+    for (const r of rows) {
+      terpakai += r.hasil.totalJamTerpakai; kapasitas += r.hasil.kapasitas
+      status[r.hasil.status] = (status[r.hasil.status] || 0) + 1
+      if (r.hasil.jpMengajar > 0) { if (r.hasil.jpMengajar < jpMin) jtmKurang++; else if (r.hasil.jpMengajar > jpMaks) jtmLebih++ }
+    }
+    const bebanTinggi = rows.filter((r) => r.hasil.status === 'Padat' || r.hasil.status === 'Melebihi kapasitas').sort((a, b) => b.hasil.utilisasi - a.hasil.utilisasi)
+    const longgar = rows.filter((r) => r.hasil.status === 'Longgar').sort((a, b) => a.hasil.utilisasi - b.hasil.utilisasi)
+    return { n: rows.length, terpakai, kapasitas, avg: kapasitas > 0 ? Math.round((terpakai / kapasitas) * 100) : 0, status, jtmKurang, jtmLebih, bebanTinggi, longgar }
+  }, [rows, jpMin, jpMaks])
+
   useEffect(() => {
     if (autoOpened || loading || !sp.get('emp')) return
     const row = rows.find((r) => r.employee.id === sp.get('emp'))
@@ -130,17 +232,50 @@ function ManagerWorkload() {
 
   return (
     <div className="flex flex-col gap-6">
-      {rekapUnit.length > 0 && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {rekapUnit.map((u) => (
-            <Card key={u.jenjang}>
-              <p className="text-[13px] font-medium text-[var(--color-ink-soft)]">{u.jenjang}</p>
-              <p className="mt-1 font-[family-name:var(--font-display)] text-[22px] font-semibold text-[var(--color-navy)]">{Math.round(u.utilisasi * 100)}%</p>
-              <p className="text-xs text-[var(--color-ink-soft)]">{u.jumlah} pegawai · rata-rata utilisasi</p>
-            </Card>
-          ))}
-        </div>
+      {/* ===== DASHBOARD BEBAN KERJA ===== */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard label="Pegawai Dinilai" value={dash.n} sub={schoolFilter ? 'unit terpilih' : 'seluruh unit'} />
+        <StatCard label="Rata-rata Utilisasi" value={`${dash.avg}%`} sub={`${jam(dash.terpakai)} / ${jam(dash.kapasitas)}`} accent="gold" />
+        <StatCard label="Beban Tinggi" value={dash.status['Padat'] + dash.status['Melebihi kapasitas']} sub="Padat / Melebihi kapasitas" accent={(dash.status['Padat'] + dash.status['Melebihi kapasitas']) > 0 ? 'gold' : undefined} />
+        <StatCard label="JTM di Luar Standar" value={dash.jtmKurang + dash.jtmLebih} sub={`${dash.jtmKurang} kurang · ${dash.jtmLebih} lebih (${jpMin}–${jpMaks} JP)`} />
+      </div>
+
+      {dash.n > 0 && (
+        <SectionCard title="Sebaran Status Beban Kerja" description="Distribusi status seluruh pegawai dinilai, berdasarkan sisa jam kerja.">
+          <div className="flex h-3 w-full overflow-hidden rounded-full bg-[var(--color-paper)]">
+            {STATUS_ORDER.map((s) => (dash.status[s] > 0 ? <div key={s} style={{ width: `${(dash.status[s] / dash.n) * 100}%`, background: STATUS_SEG[s] }} title={`${s}: ${dash.status[s]}`} /> : null))}
+          </div>
+          <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
+            {STATUS_ORDER.map((s) => (
+              <span key={s} className="flex items-center gap-1.5 text-[13px]">
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: STATUS_SEG[s] }} />
+                <span className="text-[var(--color-ink)]">{s}</span>
+                <b className="text-[var(--color-ink)]">{dash.status[s]}</b>
+                <span className="text-[var(--color-ink-soft)]">({dash.n ? Math.round((dash.status[s] / dash.n) * 100) : 0}%)</span>
+              </span>
+            ))}
+          </div>
+        </SectionCard>
       )}
+
+      {rekapUnit.length > 0 && (
+        <SectionCard title="Rata-rata Utilisasi per Unit" description="Total Jam Terpakai vs Kapasitas seluruh pegawai aktif per unit.">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {rekapUnit.map((u) => (
+              <Card key={u.jenjang} className="bg-[var(--color-navy-50)]">
+                <p className="text-[13px] font-medium text-[var(--color-ink-soft)]">{u.jenjang}</p>
+                <p className="mt-1 font-[family-name:var(--font-display)] text-[22px] font-semibold text-[var(--color-navy)]">{Math.round(u.utilisasi * 100)}%</p>
+                <p className="text-xs text-[var(--color-ink-soft)]">{u.jumlah} pegawai · rata-rata utilisasi</p>
+              </Card>
+            ))}
+          </div>
+        </SectionCard>
+      )}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <PenilaianList title="Perlu Perhatian — Beban Tinggi" icon={AlertTriangle} items={dash.bebanTinggi} empty="Tidak ada pegawai berstatus Padat/Melebihi kapasitas." onPick={setDetailRow} />
+        <PenilaianList title="Kapasitas Longgar" icon={TrendingUp} items={dash.longgar} empty="Tidak ada pegawai berstatus Longgar." onPick={setDetailRow} />
+      </div>
 
       <Card padded={false}>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border)] p-5">
@@ -160,7 +295,7 @@ function ManagerWorkload() {
           ) : (
             <Table columns={['Pegawai', 'Unit', 'JP Mengajar', 'Rincian Jam Terpakai', 'Sisa Jam', 'Utilisasi', 'Status', '']}>
               {rows.map(({ employee: e, hasil }) => (
-                <Tr key={e.id}>
+                <Tr key={e.id} onClick={() => setDetailRow({ employee: e, beban: bebanByEmployee[e.id], hasil })}>
                   <Td className="font-medium text-[var(--color-ink)]">{e.nama}</Td>
                   <Td className="text-[var(--color-ink-soft)]">{e.schools ? `${e.schools.jenjang} — ${e.schools.nama}` : 'Yayasan'}</Td>
                   <Td>{hasil.jpMengajar} JP</Td>
@@ -173,7 +308,7 @@ function ManagerWorkload() {
                   <Td className={hasil.sisaJamKerja < 0 ? 'text-[var(--color-danger)]' : ''}>{jam(hasil.sisaJamKerja)}</Td>
                   <Td>{Math.round(hasil.utilisasi * 100)}%</Td>
                   <Td><Badge color={STATUS_BADGE_COLOR_BEBAN_KERJA[hasil.status] || 'neutral'}>{hasil.status}</Badge></Td>
-                  <Td className="text-right">
+                  <Td className="text-right" onClick={(ev) => ev.stopPropagation()}>
                     <button onClick={() => setEditEmployee({ employee: e, beban: bebanByEmployee[e.id], hasil })} className="text-[var(--color-ink-soft)] hover:text-[var(--color-navy)]" aria-label="Ubah">
                       <Pencil className="h-4 w-4" />
                     </button>
@@ -185,6 +320,7 @@ function ManagerWorkload() {
         </div>
       </Card>
 
+      <DetailBebanKerjaModal row={detailRow} onClose={() => setDetailRow(null)} onEdit={(row) => { setDetailRow(null); setEditEmployee(row) }} />
       <EditBebanKerjaModal row={editEmployee} onClose={() => setEditEmployee(null)} onSaved={() => { setEditEmployee(null); load() }} />
       <BebanKerjaSettingsModal open={settingsOpen} settings={settings} settingsRow={settingsRow} onClose={() => setSettingsOpen(false)} onSaved={() => { setSettingsOpen(false); reloadSettings() }} />
     </div>

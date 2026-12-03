@@ -8,6 +8,9 @@ import { PageHeader, Card, SectionCard, StatCard, FullPageSpinner, Badge, EmptyS
 import { formatDate, formatRupiah, STATUS_BADGE_COLOR, BULAN } from '../lib/format'
 import { hitungBebanKerja, DEFAULT_BEBAN_KERJA_SETTINGS } from '../lib/workload'
 
+const BEBAN_STATUS_ORDER = ['Longgar', 'Wajar', 'Padat', 'Melebihi kapasitas']
+const BEBAN_STATUS_SEG = { Longgar: '#8FA6C4', Wajar: 'var(--color-success)', Padat: 'var(--color-gold)', 'Melebihi kapasitas': 'var(--color-danger)' }
+
 const H_PERINGATAN_KADALUARSA = 30
 const BULAN_SINGKAT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
 
@@ -241,7 +244,7 @@ function ManagerDashboard({ hasFullAccess }) {
   // Rata-rata utilisasi Beban Kerja per unit sekolah — logika sama persis
   // dengan rekapUnit di WorkloadList.jsx (ManagerWorkload), dipakai lagi di
   // sini untuk ringkasan lintas unit.
-  const utilisasiPerUnit = useMemo(() => {
+  const beban = useMemo(() => {
     const bebanByEmployee = Object.fromEntries(bebanRows.map((b) => [b.employee_id, b]))
     const tugasByEmployee = {}
     for (const t of tugasRows) {
@@ -249,6 +252,8 @@ function ManagerDashboard({ hasFullAccess }) {
       ;(tugasByEmployee[t.employee_id] ||= []).push(t.tugas_tambahan)
     }
     const map = {}
+    const status = { Longgar: 0, Wajar: 0, Padat: 0, 'Melebihi kapasitas': 0 }
+    let terpakai = 0; let kapasitas = 0
     for (const e of bebanEmployees) {
       const b = bebanByEmployee[e.id]
       const hasil = hitungBebanKerja({
@@ -257,16 +262,23 @@ function ManagerDashboard({ hasFullAccess }) {
         tugasTambahanList: tugasByEmployee[e.id] || [],
         jpMengajar: b?.jp_mengajar || 0,
         jamKetatausahaan: b?.jam_ketatausahaan || 0,
+        jamManajerial: b?.jam_manajerial || 0,
+        siswaBimbingan: b?.siswa_bimbingan || 0,
+        koordinatorBk: b?.koordinator_bk || false,
         settings: bebanSettings,
       })
+      status[hasil.status] = (status[hasil.status] || 0) + 1
+      terpakai += hasil.totalJamTerpakai; kapasitas += hasil.kapasitas
       const jenjang = e.schools?.jenjang || 'Kantor Yayasan'
       if (!map[jenjang]) map[jenjang] = { jenjang, jumlah: 0, totalTerpakai: 0, kapasitas: 0 }
       map[jenjang].jumlah += 1
       map[jenjang].totalTerpakai += hasil.totalJamTerpakai
       map[jenjang].kapasitas += hasil.kapasitas
     }
-    return Object.values(map).map((u) => ({ ...u, utilisasi: u.kapasitas > 0 ? Math.round((u.totalTerpakai / u.kapasitas) * 100) : 0 }))
+    const perUnit = Object.values(map).map((u) => ({ ...u, utilisasi: u.kapasitas > 0 ? Math.round((u.totalTerpakai / u.kapasitas) * 100) : 0 }))
+    return { perUnit, status, n: bebanEmployees.length, avg: kapasitas > 0 ? Math.round((terpakai / kapasitas) * 100) : 0 }
   }, [bebanEmployees, bebanRows, tugasRows, bebanSettings])
+  const utilisasiPerUnit = beban.perUnit
 
   if (loading) return <FullPageSpinner />
 
@@ -395,7 +407,27 @@ function ManagerDashboard({ hasFullAccess }) {
               </Card>
             ))}
           </div>
-          <Link to="/beban-kerja" className="mt-3 inline-block text-sm font-medium text-[var(--color-navy)] hover:underline">Lihat rincian per pegawai →</Link>
+
+          <div className="mt-5 border-t border-[var(--color-border)] pt-4">
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <p className="text-[13px] font-medium text-[var(--color-ink)]">Sebaran Status Beban Kerja</p>
+              <p className="text-[13px] text-[var(--color-ink-soft)]">Rata-rata utilisasi <b className="text-[var(--color-ink)]">{beban.avg}%</b> · {beban.n} pegawai</p>
+            </div>
+            <div className="flex h-3 w-full overflow-hidden rounded-full bg-[var(--color-paper)]">
+              {BEBAN_STATUS_ORDER.map((s) => (beban.status[s] > 0 ? <div key={s} style={{ width: `${(beban.status[s] / beban.n) * 100}%`, background: BEBAN_STATUS_SEG[s] }} title={`${s}: ${beban.status[s]}`} /> : null))}
+            </div>
+            <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
+              {BEBAN_STATUS_ORDER.map((s) => (
+                <span key={s} className="flex items-center gap-1.5 text-[13px]">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: BEBAN_STATUS_SEG[s] }} />
+                  <span className="text-[var(--color-ink)]">{s}</span>
+                  <b className="text-[var(--color-ink)]">{beban.status[s]}</b>
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <Link to="/beban-kerja" className="mt-4 inline-block text-sm font-medium text-[var(--color-navy)] hover:underline">Buka dashboard beban kerja →</Link>
         </SectionCard>
       )}
 
