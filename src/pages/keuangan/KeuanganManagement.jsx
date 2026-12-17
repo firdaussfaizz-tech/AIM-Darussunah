@@ -736,6 +736,13 @@ function BukuKasUnit({ unit, unitLabel, grup, bulan, managesUnit, canDecide }) {
     if (after) after()
     load(); return true
   }
+  const hapusRekening = async (w) => {
+    if (!window.confirm(`Hapus rekening "${w.nama}"? Hanya rekening tanpa transaksi (termasuk saldo awal) yang dapat dihapus.`)) return
+    setError('')
+    const { error: err } = await supabase.from('keu_kas').delete().eq('id', w.id)
+    if (err) { setError('Rekening tidak dapat dihapus karena sudah dipakai pada jurnal atau saldo awal. Koreksi/kosongkan transaksinya lebih dulu.'); return }
+    load()
+  }
   const koreksi = async (row) => {
     const ket = window.prompt('Alasan koreksi (jurnal balik):'); if (ket === null) return
     if (!ket.trim()) { setError('Alasan wajib diisi.'); return }
@@ -763,7 +770,10 @@ function BukuKasUnit({ unit, unitLabel, grup, bulan, managesUnit, canDecide }) {
                 <Td className="font-medium">{w.nama}</Td>
                 <Td><Badge color={w.jenis === 'Bank' ? 'navy' : 'neutral'}>{w.jenis}</Badge></Td>
                 <Td className="font-medium">{formatRupiah(saldoKas(w.id))}</Td>
-                {managesUnit && <Td className="text-right">{!punyaSaldoAwal(w.id) && <Button size="sm" variant="outline" onClick={() => { setArg(w); setModal('saldoAwal') }}>Saldo Awal</Button>}</Td>}
+                {managesUnit && <Td className="text-right"><div className="flex items-center justify-end gap-1.5">
+                  {!punyaSaldoAwal(w.id) && <Button size="sm" variant="outline" onClick={() => { setArg(w); setModal('saldoAwal') }}>Saldo Awal</Button>}
+                  <button onClick={() => hapusRekening(w)} title="Hapus rekening" className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]"><Trash2 className="h-4 w-4" /></button>
+                </div></Td>}
               </Tr>
             ))}
           </Table>
