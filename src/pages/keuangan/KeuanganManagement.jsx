@@ -6,21 +6,21 @@ import {
 import { useParams, Navigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabaseClient'
 import { useAuth } from '../../context/AuthContext'
-import { PageHeader, SectionCard, Button, Badge, Table, Tr, Td, Modal, Input, Select, EmptyState, FullPageSpinner, StatCard } from '../../components/ui'
+import { PageHeader, SectionCard, Button, Badge, Table, Tr, Td, Modal, Input, Select, Textarea, EmptyState, FullPageSpinner, StatCard } from '../../components/ui'
 import { formatRupiah, formatDate } from '../../lib/format'
 import {
-  SUMBER_DANA_OPTIONS,
-  KATEGORI_KAS_OPTIONS, JENIS_KAS_LABEL, JENIS_KAS_BADGE, SUMBER_KAS_LABEL,
-  isTransaksiOtomatis, hitungSaldoBerjalan,
+  JENIS_KAS_LABEL, JENIS_KAS_BADGE,
   KEUANGAN_AREAS, KEUANGAN_DEFAULT,
 } from '../../lib/keuangan'
 import {
   SUMBER, grupDana, siklusDana, opsiPeriode, namaPeriode,
   STATUS_ANGGARAN, STATUS_ANGGARAN_BADGE, alokasiBos, totalPendapatan, totalBelanja, pagu,
   num, jmlItem, cekKepatuhan, cekLarangan, grupAnggaran, akunKomp, namaAkun,
-  AKUN_BELANJA, AKUN_PENDAPATAN, BULAN_PENDEK,
+  AKUN, AKUN_BELANJA, AKUN_PENDAPATAN, BULAN_PENDEK,
 } from '../../lib/keuanganAnggaran'
-import { useAutoRefresh } from '../../lib/useAutoRefresh'
+import {
+  KODE_JURNAL, GRUP_KAS, JENIS_KAS, AKUN_KAS, saldoKasSet, bukuKasBulan, bukuPajakBulan,
+} from '../../lib/keuanganBukuKas'
 
 // Unit yang dikelola pengguna (school manager) + pemilihan unit aktif.
 // canSeeAllUnits = true untuk Yayasan (hasFullAccess) maupun Bendahara
@@ -656,266 +656,357 @@ function PendapatanModal({ open, anggaranId, editing, onClose, onSaved }) {
   )
 }
 // =========================================================================
-// TAB: BUKU KAS
-// Pemasukan SPP tercatat OTOMATIS (lihat migrasi 0049 — trigger
-// spp_pembayaran_ke_kas). Realisasi Pengadaan & Penggajian diposting
-// semi-otomatis lewat tombol di bawah (RPC keu_posting_pengadaan /
-// keu_posting_payroll) — sekali ditekan, langsung tercatat sebagai
-// transaksi kas yang tervalidasi oleh sistem.
+// TAB: BUKU KAS & JURNAL (double entry)
+// Semua uang bergerak lewat jurnal seimbang. Saldo awal, penerimaan,
+// pemindahan antar-rekening, jurnal umum, dan koreksi (jurnal balik).
+// Integrasi otomatis (pengadaan/penggajian/SPP) menyusul pada fase integrasi.
 // =========================================================================
 function BukuKasTab({ canSeeAllUnits, canDecide, mySchools }) {
-  const { schools, schoolId, setSchoolId } = useUnitFilter(canSeeAllUnits, mySchools)
-  const managesUnit = useMemo(() => mySchools.some((s) => s.id === schoolId), [mySchools, schoolId])
-  const canInput = canDecide || managesUnit
+  const { schools } = useUnitFilter(canSeeAllUnits, mySchools)
+  const [unit, setUnit] = useState(canSeeAllUnits ? '' : (mySchools[0]?.id || ''))
+  const [grup, setGrup] = useState('BOS')
+  const now = new Date()
+  const [bulan, setBulan] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`)
+  useEffect(() => { if (unit === 'YYS' && grup === 'BOS') setGrup('PEND') }, [unit, grup])
+  const unitOptions = useMemo(() => {
+    const base = (schools || []).map((s) => ({ id: s.id, label: `${s.jenjang} — ${s.nama}` }))
+    return canSeeAllUnits ? [...base, { id: 'YYS', label: 'Yayasan (pusat)' }] : base
+  }, [schools, canSeeAllUnits])
+  const managesUnit = (unit === 'YYS' ? canDecide : mySchools.some((s) => s.id === unit)) || canDecide
+  const unitLabel = unitOptions.find((u) => u.id === unit)?.label || 'Yayasan'
+  const grupOpts = unit === 'YYS' ? ['PEND', 'TRK'] : ['BOS', 'PEND', 'TRK']
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center gap-2">
-        <Select containerClassName="w-52" value={schoolId} onChange={(e) => setSchoolId(e.target.value)}>
-          <option value="">— Pilih unit —</option>
-          {schools.map((s) => <option key={s.id} value={s.id}>{s.jenjang} — {s.nama}</option>)}
+      <div className="flex flex-wrap items-end gap-2">
+        <Select label="Unit" containerClassName="w-56" value={unit} onChange={(e) => setUnit(e.target.value)}>
+          {canSeeAllUnits && <option value="">— Pilih unit —</option>}
+          {unitOptions.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
         </Select>
+        <Select label="Sumber dana" containerClassName="w-44" value={grup} onChange={(e) => setGrup(e.target.value)}>
+          {grupOpts.map((g) => <option key={g} value={g}>{GRUP_KAS[g]}</option>)}
+        </Select>
+        <Input label="Bulan" type="month" containerClassName="w-44" value={bulan} onChange={(e) => setBulan(e.target.value)} />
       </div>
-
-      {!schoolId ? (
-        <p className="text-sm text-[var(--color-ink-soft)]">Pilih unit lebih dulu untuk melihat Buku Kas.</p>
+      {canSeeAllUnits && !unit ? (
+        <p className="text-sm text-[var(--color-ink-soft)]">Pilih unit lebih dulu.</p>
       ) : (
-        <>
-          <PostingPengadaanPanel schoolId={schoolId} canInput={canInput} />
-          {canDecide && <PostingPayrollPanel schoolId={schoolId} />}
-          <BukuKasLedger schoolId={schoolId} canInput={canInput} />
-        </>
+        <BukuKasUnit key={`${unit}-${grup}`} unit={unit} unitLabel={unitLabel} grup={grup} bulan={bulan} managesUnit={managesUnit} canDecide={canDecide} />
       )}
     </div>
   )
 }
 
-function PostingPengadaanPanel({ schoolId, canInput }) {
-  const [rows, setRows] = useState([])
+function BukuKasUnit({ unit, unitLabel, grup, bulan, managesUnit, canDecide }) {
+  const schoolId = unitToSchoolId(unit)
+  const [kas, setKas] = useState([])
+  const [kasGrup, setKasGrup] = useState([])
+  const [jurnals, setJurnals] = useState([])
+  const [tutup, setTutup] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [busyId, setBusyId] = useState(null)
   const [error, setError] = useState('')
+  const [view, setView] = useState('bku')
+  const [modal, setModal] = useState(null) // 'rekening'|'saldoAwal'|'terima'|'pindah'|'jurnal'|'tutup'
+  const [arg, setArg] = useState(null)
 
   const load = useCallback(async () => {
     setLoading(true); setError('')
-    const [{ data: proses }, { data: posted }] = await Promise.all([
-      supabase.from('dka_pengadaan_proses')
-        .select('id, jumlah_realisasi, harga_realisasi, ba_serah_terima_tanggal, dka_usulan_item!usulan_item_id(nama_aset, harga_satuan, jumlah_pengajuan, sumber_anggaran, dka_usulan!usulan_id(school_id))')
-        .eq('status', 'diterima'),
-      supabase.from('buku_kas_transaksi').select('referensi_id').eq('school_id', schoolId).eq('referensi_tabel', 'dka_pengadaan_proses'),
+    const base = supabase.from('keu_kas').select('*').eq('grup', grup)
+    const qk = schoolId === null ? base.is('school_id', null) : base.eq('school_id', schoolId)
+    const qj = supabase.from('keu_jurnal').select('*, keu_jurnal_baris(*)').eq('grup', grup)
+    const qjj = schoolId === null ? qj.is('school_id', null) : qj.eq('school_id', schoolId)
+    const tid = `${(schoolId || 'YYS').toString().slice(0, 8)}-${grup}-${bulan}`
+    const [{ data: k }, { data: kg }, { data: j }, { data: t }] = await Promise.all([
+      qk.order('jenis'), supabase.from('keu_kas').select('*').eq('grup', grup).order('jenis'),
+      qjj.order('tgl'), supabase.from('keu_tutup').select('*').eq('id', tid).maybeSingle(),
     ])
-    const postedIds = new Set((posted || []).map((p) => p.referensi_id))
-    const filtered = (proses || []).filter((p) => p.dka_usulan_item?.dka_usulan?.school_id === schoolId && !postedIds.has(p.id))
-    setRows(filtered)
+    setKas(k || []); setKasGrup(kg || []); setJurnals(j || []); setTutup(t && !t.dibuka ? t : null)
     setLoading(false)
-  }, [schoolId])
-
+  }, [schoolId, grup, bulan])
   useEffect(() => { load() }, [load])
 
-  const posting = async (id) => {
-    setBusyId(id); setError('')
-    const { error: err } = await supabase.rpc('keu_posting_pengadaan', { p_proses_id: id })
-    setBusyId(null)
-    if (err) { setError(err.message); return }
-    load()
+  const saldoKas = (id) => saldoKasSet(jurnals, new Set([id]))
+  const punyaSaldoAwal = (id) => jurnals.some((j) => j.kode === 'SA' && !j.balik_id && (j.keu_jurnal_baris || []).some((b) => b.kas_id === id))
+  const semuaKasIds = useMemo(() => new Set(kas.map((x) => x.id)), [kas])
+
+  const rpc = async (fn, args, after) => {
+    setError('')
+    const { error: err } = await supabase.rpc(fn, args)
+    if (err) { setError(err.message.replace(/^.*0001: /, '')); return false }
+    if (after) after()
+    load(); return true
   }
-
-  if (loading || rows.length === 0) return null
-
-  return (
-    <SectionCard title="Realisasi Pengadaan Belum Diposting" description="Item pengadaan DKA yang sudah diterima (BAST) tapi belum tercatat di Buku Kas.">
-      <Table columns={['Nama Aset', 'Sumber Dana', 'Qty × Harga Satuan', 'Total', canInput ? '' : null].filter((c) => c !== null)}>
-        {rows.map((r) => {
-          const qty = Number(r.jumlah_realisasi ?? r.dka_usulan_item?.jumlah_pengajuan ?? 1)
-          const harga = Number(r.harga_realisasi ?? r.dka_usulan_item?.harga_satuan ?? 0)
-          return (
-            <Tr key={r.id}>
-              <Td>{r.dka_usulan_item?.nama_aset || '—'}</Td>
-              <Td className="text-xs">{r.dka_usulan_item?.sumber_anggaran || '—'}</Td>
-              <Td className="text-xs">{qty} × {formatRupiah(harga)}</Td>
-              <Td className="font-medium">{formatRupiah(qty * harga)}</Td>
-              {canInput && (
-                <Td><Button size="sm" variant="outline" onClick={() => posting(r.id)} disabled={busyId === r.id}><Banknote className="h-4 w-4" /> Posting</Button></Td>
-              )}
-            </Tr>
-          )
-        })}
-      </Table>
-      {error && <p className="mt-3 rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-sm text-[var(--color-danger)]">{error}</p>}
-    </SectionCard>
-  )
-}
-
-function PostingPayrollPanel({ schoolId }) {
-  const [rows, setRows] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [busyId, setBusyId] = useState(null)
-  const [error, setError] = useState('')
-
-  const load = useCallback(async () => {
-    setLoading(true); setError('')
-    const [{ data: runs }, { data: posted }] = await Promise.all([
-      supabase.from('payroll_runs').select('id, periode_bulan, periode_tahun').eq('status', 'final').order('periode_tahun', { ascending: false }).order('periode_bulan', { ascending: false }).limit(12),
-      supabase.from('buku_kas_transaksi').select('referensi_id').eq('school_id', schoolId).eq('referensi_tabel', 'payroll_runs'),
-    ])
-    const postedIds = new Set((posted || []).map((p) => p.referensi_id))
-    setRows((runs || []).filter((r) => !postedIds.has(r.id)))
-    setLoading(false)
-  }, [schoolId])
-
-  useEffect(() => { load() }, [load])
-
-  const posting = async (id) => {
-    setBusyId(id); setError('')
-    const { error: err } = await supabase.rpc('keu_posting_payroll', { p_run_id: id })
-    setBusyId(null)
-    if (err) { setError(err.message); return }
-    load()
+  const koreksi = async (row) => {
+    const ket = window.prompt('Alasan koreksi (jurnal balik):'); if (ket === null) return
+    if (!ket.trim()) { setError('Alasan wajib diisi.'); return }
+    rpc('keu_balik', { p_id: row.id, p_tgl: new Date().toISOString().slice(0, 10), p_ket: ket })
   }
-
-  if (loading || rows.length === 0) return null
-
-  const BULAN = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember']
-
-  return (
-    <SectionCard title="Penggajian Final Belum Diposting" description="Periode gaji yang sudah final tapi biaya gajinya belum tercatat sebagai pengeluaran unit ini. Posting akan otomatis mengelompokkan biaya per unit.">
-      <Table columns={['Periode', '']}>
-        {rows.map((r) => (
-          <Tr key={r.id}>
-            <Td>{BULAN[r.periode_bulan]} {r.periode_tahun}</Td>
-            <Td><Button size="sm" variant="outline" onClick={() => posting(r.id)} disabled={busyId === r.id}><Banknote className="h-4 w-4" /> Posting ke Semua Unit</Button></Td>
-          </Tr>
-        ))}
-      </Table>
-      {error && <p className="mt-3 rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-sm text-[var(--color-danger)]">{error}</p>}
-    </SectionCard>
-  )
-}
-
-function BukuKasLedger({ schoolId, canInput }) {
-  const [rows, setRows] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [formOpen, setFormOpen] = useState(false)
-  const [error, setError] = useState('')
-
-  const load = useCallback(async () => {
-    setLoading(true); setError('')
-    const { data } = await supabase.from('buku_kas_transaksi').select('*').eq('school_id', schoolId).order('tanggal').order('created_at')
-    setRows(hitungSaldoBerjalan(data || []))
-    setLoading(false)
-  }, [schoolId])
-
-  useEffect(() => { load() }, [load])
-  useAutoRefresh('buku_kas_transaksi', load)
-
-  const deleteTrx = async (t) => {
-    if (!confirm(`Hapus transaksi "${t.uraian}"?`)) return
-    const { error: err } = await supabase.from('buku_kas_transaksi').delete().eq('id', t.id)
-    if (err) { alert('Gagal: ' + err.message); return }
-    load()
-  }
-
-  const displayRows = useMemo(() => [...rows].reverse(), [rows])
 
   if (loading) return <FullPageSpinner />
+  const terkunci = !!tutup
+  const buku = view === 'pajak' ? null : bukuKasBulan(jurnals, view === 'bku' ? semuaKasIds : new Set(kas.filter((x) => x.jenis === (view === 'bank' ? 'Bank' : 'Tunai')).map((x) => x.id)), bulan)
+  const pajak = view === 'pajak' ? bukuPajakBulan(jurnals, bulan) : null
+  const totalSaldo = kas.reduce((s, x) => s + saldoKas(x.id), 0)
 
   return (
-    <SectionCard
-      title="Buku Kas"
-      description="Saldo berjalan dihitung otomatis. Transaksi otomatis (SPP/Pengadaan/Penggajian) hanya bisa dibatalkan dari data sumbernya."
-      actions={canInput ? <Button size="sm" onClick={() => setFormOpen(true)}><Plus className="h-4 w-4" /> Tambah Transaksi Manual</Button> : null}
-    >
-      {rows.length === 0 ? (
-        <EmptyState icon={Wallet} title="Belum ada transaksi" description="Buku Kas unit ini masih kosong." />
-      ) : (
-        <div className="overflow-x-auto">
-          <Table columns={['Tanggal', 'Jenis', 'Kategori', 'Uraian', 'Nominal', 'Saldo', '']}>
-            {displayRows.map((t) => (
-              <Tr key={t.id}>
-                <Td>{formatDate(t.tanggal)}</Td>
-                <Td>{t.jenis === 'masuk' ? <ArrowDownCircle className="inline h-4 w-4 text-[var(--color-success)]" /> : <ArrowUpCircle className="inline h-4 w-4 text-[var(--color-danger)]" />} <Badge color={JENIS_KAS_BADGE[t.jenis]}>{JENIS_KAS_LABEL[t.jenis]}</Badge></Td>
-                <Td className="text-xs">
-                  {t.kategori}
-                  {isTransaksiOtomatis(t) && <span className="block text-[11px] text-[var(--color-ink-soft)]">{SUMBER_KAS_LABEL[t.sumber] || t.sumber}</span>}
-                </Td>
-                <Td>{t.uraian}</Td>
-                <Td className="font-medium">{formatRupiah(t.nominal)}</Td>
-                <Td>{formatRupiah(t.saldo_berjalan)}</Td>
-                <Td>
-                  {canInput && !isTransaksiOtomatis(t) && (
-                    <button onClick={() => deleteTrx(t)} className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]" aria-label="Hapus"><Trash2 className="h-4 w-4" /></button>
-                  )}
-                </Td>
+    <div className="flex flex-col gap-5">
+      {error && <p className="rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-sm text-[var(--color-danger)]">{error}</p>}
+      {terkunci && <p className="rounded-md bg-[var(--color-navy-50)] px-3 py-2 text-sm text-[var(--color-ink)]">🔒 Buku {GRUP_KAS[grup]} {unitLabel} bulan {bulan} sudah ditutup. Transaksi bertanggal bulan ini terkunci.</p>}
+
+      {/* Rekening */}
+      <SectionCard title="Rekening Kas" description={`${unitLabel} · ${GRUP_KAS[grup]}. Saldo dihitung dari jurnal.`}
+        actions={managesUnit ? <Button size="sm" variant="outline" onClick={() => { setArg(null); setModal('rekening') }}><Plus className="h-4 w-4" /> Rekening</Button> : null}>
+        {kas.length === 0 ? <EmptyState icon={Banknote} title="Belum ada rekening" description="Tambah rekening bank/tunai untuk sumber dana ini." /> : (
+          <Table columns={['Rekening', 'Jenis', 'Saldo', managesUnit ? '' : null].filter((c) => c !== null)}>
+            {kas.map((w) => (
+              <Tr key={w.id}>
+                <Td className="font-medium">{w.nama}</Td>
+                <Td><Badge color={w.jenis === 'Bank' ? 'navy' : 'neutral'}>{w.jenis}</Badge></Td>
+                <Td className="font-medium">{formatRupiah(saldoKas(w.id))}</Td>
+                {managesUnit && <Td className="text-right">{!punyaSaldoAwal(w.id) && <Button size="sm" variant="outline" onClick={() => { setArg(w); setModal('saldoAwal') }}>Saldo Awal</Button>}</Td>}
               </Tr>
             ))}
           </Table>
+        )}
+        <div className="mt-3 flex items-center justify-between border-t border-[var(--color-border)] pt-3">
+          <span className="text-sm text-[var(--color-ink-soft)]">Total saldo kas</span>
+          <span className="font-[family-name:var(--font-display)] text-[18px] font-semibold text-[var(--color-navy)]">{formatRupiah(totalSaldo)}</span>
+        </div>
+      </SectionCard>
+
+      {/* Transaksi */}
+      {managesUnit && (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setModal('terima')} disabled={!kas.length}><ArrowDownCircle className="h-4 w-4" /> Penerimaan</Button>
+          <Button variant="outline" onClick={() => setModal('pindah')} disabled={kas.length < 1}><RotateCcw className="h-4 w-4" /> Pindah Kas</Button>
+          <Button variant="outline" onClick={() => setModal('jurnal')} disabled={!kas.length}><FileBarChart className="h-4 w-4" /> Jurnal Umum</Button>
+          {canDecide && !terkunci && <Button variant="outline" onClick={() => setModal('tutup')} disabled={!kas.length}><CheckCircle2 className="h-4 w-4" /> Tutup Bulan {bulan}</Button>}
+          {canDecide && terkunci && <Button variant="outline" onClick={() => { const ket = window.prompt('Alasan membuka kembali buku:'); if (ket && ket.trim()) rpc('keu_tutup_buka', { p_id: tutup.id, p_ket: ket }) }}><RotateCcw className="h-4 w-4" /> Buka Kembali</Button>}
         </div>
       )}
-      {error && <p className="mt-3 rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-sm text-[var(--color-danger)]">{error}</p>}
-      <BukuKasModal open={formOpen} schoolId={schoolId} onClose={() => setFormOpen(false)} onSaved={() => { setFormOpen(false); load() }} />
-    </SectionCard>
+
+      {/* Buku kas */}
+      <SectionCard title="Buku Kas" description={`Bulan ${bulan}. Buku Kas Umum mencatat seluruh pergerakan kas; pembantu menyaring per jenis / pajak.`}>
+        <div className="mb-3 flex flex-wrap gap-1">
+          {[['bku', 'Umum (BKU)'], ['tunai', 'Pembantu Tunai'], ['bank', 'Pembantu Bank'], ['pajak', 'Pembantu Pajak']].map(([v, l]) => (
+            <button key={v} onClick={() => setView(v)} className={`rounded-md px-3 py-1.5 text-[13px] font-medium ${view === v ? 'bg-[var(--color-navy)] text-white' : 'bg-[var(--color-paper)] text-[var(--color-ink-soft)]'}`}>{l}</button>
+          ))}
+        </div>
+        {pajak ? (
+          <Table columns={['Tanggal', 'No.', 'Uraian', 'Dipotong', 'Disetor', 'Saldo']}>
+            <Tr><Td colSpan={5} className="font-medium">Saldo awal bulan</Td><Td className="font-medium">{formatRupiah(pajak.saldoAwal)}</Td></Tr>
+            {pajak.baris.map((r) => <Tr key={r.id}><Td>{formatDate(r.tgl)}</Td><Td className="text-xs">{r.no}</Td><Td>{r.uraian}</Td><Td>{r.potong ? formatRupiah(r.potong) : ''}</Td><Td>{r.setor ? formatRupiah(r.setor) : ''}</Td><Td>{formatRupiah(r.saldo)}</Td></Tr>)}
+            <Tr><Td colSpan={5} className="font-semibold">Saldo akhir (pajak belum disetor)</Td><Td className="font-semibold">{formatRupiah(pajak.saldoAkhir)}</Td></Tr>
+          </Table>
+        ) : (
+          <Table columns={['Tanggal', 'No.', 'Uraian', 'Masuk', 'Keluar', 'Saldo', managesUnit ? '' : null].filter((c) => c !== null)}>
+            <Tr><Td colSpan={5} className="font-medium">Saldo awal bulan</Td><Td className="font-medium">{formatRupiah(buku.saldoAwal)}</Td>{managesUnit && <Td />}</Tr>
+            {buku.baris.length === 0 ? (
+              <Tr><Td colSpan={managesUnit ? 7 : 6} className="py-6 text-center text-[var(--color-ink-soft)]">Belum ada transaksi kas pada bulan ini.</Td></Tr>
+            ) : buku.baris.map((r) => (
+              <Tr key={r.id}>
+                <Td>{formatDate(r.tgl)}</Td>
+                <Td className="text-xs">{r.no}<span className="block text-[10px] text-[var(--color-ink-soft)]">{KODE_JURNAL[r.kode] || r.kode}</span></Td>
+                <Td>{r.uraian}</Td>
+                <Td className="text-[var(--color-success)]">{r.masuk ? formatRupiah(r.masuk) : ''}</Td>
+                <Td className="text-[var(--color-danger)]">{r.keluar ? formatRupiah(r.keluar) : ''}</Td>
+                <Td className="font-medium">{formatRupiah(r.saldo)}</Td>
+                {managesUnit && <Td className="text-right">{r.balikable && !terkunci && <button onClick={() => koreksi(r)} title="Koreksi (jurnal balik)" className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]"><RotateCcw className="h-4 w-4" /></button>}</Td>}
+              </Tr>
+            ))}
+            <Tr><Td colSpan={3} className="font-semibold">Jumlah & saldo akhir</Td><Td className="font-semibold text-[var(--color-success)]">{formatRupiah(buku.masuk)}</Td><Td className="font-semibold text-[var(--color-danger)]">{formatRupiah(buku.keluar)}</Td><Td className="font-semibold">{formatRupiah(buku.saldoAkhir)}</Td>{managesUnit && <Td />}</Tr>
+          </Table>
+        )}
+      </SectionCard>
+
+      {modal === 'rekening' && <RekeningModal schoolId={schoolId} grup={grup} onClose={() => setModal(null)} onSaved={() => { setModal(null); load() }} />}
+      {modal === 'saldoAwal' && <SaldoAwalModal kas={arg} onClose={() => setModal(null)} onSaved={() => { setModal(null); load() }} />}
+      {modal === 'terima' && <TerimaModal kas={kas} grup={grup} onClose={() => setModal(null)} onSaved={() => { setModal(null); load() }} />}
+      {modal === 'pindah' && <PindahModal kas={kas} kasGrup={kasGrup} onClose={() => setModal(null)} onSaved={() => { setModal(null); load() }} />}
+      {modal === 'jurnal' && <JurnalUmumModal schoolId={schoolId} grup={grup} kas={kas} onClose={() => setModal(null)} onSaved={() => { setModal(null); load() }} />}
+      {modal === 'tutup' && <TutupModal schoolId={schoolId} grup={grup} bulan={bulan} kas={kas} saldoKas={saldoKas} onClose={() => setModal(null)} onSaved={() => { setModal(null); load() }} />}
+    </div>
   )
 }
 
-function BukuKasModal({ open, schoolId, onClose, onSaved }) {
-  const [f, setF] = useState({})
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    if (open) { setF({ jenis: 'masuk', kategori: KATEGORI_KAS_OPTIONS[0], tanggal: new Date().toISOString().slice(0, 10) }); setError('') }
-  }, [open])
-
-  const set = (k, v) => setF((prev) => ({ ...prev, [k]: v }))
-
-  const handleSubmit = async (e) => {
-    e.preventDefault()
-    setSaving(true); setError('')
-    const payload = {
-      school_id: schoolId,
-      tanggal: f.tanggal,
-      jenis: f.jenis,
-      kategori: f.kategori,
-      sumber_dana: f.sumber_dana || null,
-      uraian: f.uraian,
-      nominal: Number(f.nominal || 0),
-      sumber: 'Manual',
-    }
-    const { error: err } = await supabase.from('buku_kas_transaksi').insert(payload)
-    setSaving(false)
-    if (err) { setError(err.message); return }
-    onSaved()
-  }
-
+const hariIniISO = () => new Date().toISOString().slice(0, 10)
+function ModalShell({ title, onClose, children, onSubmit, saving, error }) {
   return (
-    <Modal open={open} onClose={onClose} title="Tambah Transaksi Manual" width="max-w-lg">
-      <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-        <div className="grid grid-cols-2 gap-3">
-          <Select label="Jenis" required value={f.jenis || 'masuk'} onChange={(e) => set('jenis', e.target.value)}>
-            <option value="masuk">Pemasukan</option>
-            <option value="keluar">Pengeluaran</option>
-          </Select>
-          <Input label="Tanggal" type="date" required value={f.tanggal || ''} onChange={(e) => set('tanggal', e.target.value)} />
-        </div>
-        <Select label="Kategori" required value={f.kategori || ''} onChange={(e) => set('kategori', e.target.value)}>
-          {KATEGORI_KAS_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
-        </Select>
-        <Select label="Sumber Dana (opsional)" value={f.sumber_dana || ''} onChange={(e) => set('sumber_dana', e.target.value)}>
-          <option value="">—</option>
-          {SUMBER_DANA_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
-        </Select>
-        <Input label="Uraian" required value={f.uraian || ''} onChange={(e) => set('uraian', e.target.value)} placeholder="Contoh: Pembelian ATK operasional kantor" />
-        <Input label="Nominal (Rp)" type="number" min="1" required value={f.nominal ?? ''} onChange={(e) => set('nominal', e.target.value)} />
-        {error && <p className="rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-sm text-[var(--color-danger)]">{error}</p>}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" onClick={onClose}>Batal</Button>
-          <Button type="submit" disabled={saving}>{saving ? 'Menyimpan…' : 'Simpan'}</Button>
-        </div>
-      </form>
+    <Modal open onClose={onClose} title={title} width="max-w-xl">
+      <div className="flex flex-col gap-3">
+        {children}
+        {error && <p className="text-sm text-[var(--color-danger)]">{error}</p>}
+        <div className="flex justify-end gap-2"><Button variant="outline" onClick={onClose}>Batal</Button><Button onClick={onSubmit} disabled={saving}>{saving ? 'Menyimpan…' : 'Simpan'}</Button></div>
+      </div>
     </Modal>
   )
 }
 
+function RekeningModal({ schoolId, grup, onClose, onSaved }) {
+  const [f, setF] = useState({ jenis: 'Bank', nama: '' })
+  const [saving, setSaving] = useState(false); const [error, setError] = useState('')
+  const simpan = async () => {
+    if (!f.nama.trim()) { setError('Nama rekening wajib diisi.'); return }
+    setSaving(true); setError('')
+    const { error: err } = await supabase.from('keu_kas').insert({ school_id: schoolId, grup, jenis: f.jenis, akun: AKUN_KAS[f.jenis], nama: f.nama.trim() })
+    setSaving(false); if (err) { setError(err.message); return } onSaved()
+  }
+  return (
+    <ModalShell title="Tambah Rekening Kas" onClose={onClose} onSubmit={simpan} saving={saving} error={error}>
+      <Select label="Jenis" value={f.jenis} onChange={(e) => setF((s) => ({ ...s, jenis: e.target.value }))}>{JENIS_KAS.map((j) => <option key={j}>{j}</option>)}</Select>
+      <Input label="Nama rekening" value={f.nama} onChange={(e) => setF((s) => ({ ...s, nama: e.target.value }))} placeholder={f.jenis === 'Bank' ? 'mis. Bank BOS SD' : 'mis. Kas tunai Pendidikan'} />
+    </ModalShell>
+  )
+}
+
+function SaldoAwalModal({ kas, onClose, onSaved }) {
+  const [f, setF] = useState({ tgl: hariIniISO(), nominal: '' })
+  const [saving, setSaving] = useState(false); const [error, setError] = useState('')
+  const simpan = async () => {
+    setSaving(true); setError('')
+    const { error: err } = await supabase.rpc('keu_saldo_awal', { p_kas_id: kas.id, p_tgl: f.tgl, p_nominal: Number(f.nominal) || 0 })
+    setSaving(false); if (err) { setError(err.message.replace(/^.*0001: /, '')); return } onSaved()
+  }
+  return (
+    <ModalShell title={`Saldo Awal — ${kas.nama}`} onClose={onClose} onSubmit={simpan} saving={saving} error={error}>
+      <Input label="Tanggal" type="date" value={f.tgl} onChange={(e) => setF((s) => ({ ...s, tgl: e.target.value }))} />
+      <Input label="Saldo awal (Rp)" type="number" value={f.nominal} onChange={(e) => setF((s) => ({ ...s, nominal: e.target.value }))} />
+    </ModalShell>
+  )
+}
+
+function TerimaModal({ kas, grup, onClose, onSaved }) {
+  const sumberOpts = grup === 'BOS' ? ['BOS', 'BOSK', 'BOSA'] : [grup]
+  const akunOpts = AKUN_PENDAPATAN.filter((a) => (grup === 'PEND' ? a.kode.startsWith('4-1') : a.kode.startsWith('4-2')))
+  const [f, setF] = useState({ kasId: kas[0]?.id || '', tgl: hariIniISO(), sumber: sumberOpts[0], akun: akunOpts[0]?.kode || '', nominal: '', uraian: '', pihak: '', tahap: '' })
+  const [saving, setSaving] = useState(false); const [error, setError] = useState('')
+  const simpan = async () => {
+    if (!f.uraian.trim()) { setError('Uraian wajib diisi.'); return }
+    setSaving(true); setError('')
+    const { error: err } = await supabase.rpc('keu_terima', { p_kas_id: f.kasId, p_tgl: f.tgl, p_sumber: f.sumber, p_akun: f.akun, p_nominal: Number(f.nominal) || 0, p_uraian: f.uraian.trim(), p_pihak: f.pihak || null, p_tahap: f.tahap || null })
+    setSaving(false); if (err) { setError(err.message.replace(/^.*0001: /, '')); return } onSaved()
+  }
+  const set = (k, v) => setF((s) => ({ ...s, [k]: v }))
+  return (
+    <ModalShell title="Penerimaan Kas" onClose={onClose} onSubmit={simpan} saving={saving} error={error}>
+      <div className="grid grid-cols-2 gap-3">
+        <Select label="Rekening penerima" value={f.kasId} onChange={(e) => set('kasId', e.target.value)}>{kas.map((w) => <option key={w.id} value={w.id}>{w.nama}</option>)}</Select>
+        <Input label="Tanggal" type="date" value={f.tgl} onChange={(e) => set('tgl', e.target.value)} />
+        <Select label="Sumber dana" value={f.sumber} onChange={(e) => set('sumber', e.target.value)}>{sumberOpts.map((s) => <option key={s} value={s}>{s}</option>)}</Select>
+        <Select label="Akun pendapatan" value={f.akun} onChange={(e) => set('akun', e.target.value)}>{akunOpts.map((a) => <option key={a.kode} value={a.kode}>{a.kode} {a.nama}</option>)}</Select>
+      </div>
+      <Input label="Nominal (Rp)" type="number" value={f.nominal} onChange={(e) => set('nominal', e.target.value)} />
+      <Input label="Uraian" value={f.uraian} onChange={(e) => set('uraian', e.target.value)} placeholder="mis. Penyaluran BOS tahap I" />
+      <div className="grid grid-cols-2 gap-3">
+        <Input label="Pihak (opsional)" value={f.pihak} onChange={(e) => set('pihak', e.target.value)} />
+        <Input label="Tahap (opsional)" value={f.tahap} onChange={(e) => set('tahap', e.target.value)} placeholder="I / II" />
+      </div>
+    </ModalShell>
+  )
+}
+
+function PindahModal({ kas, kasGrup, onClose, onSaved }) {
+  const [f, setF] = useState({ dari: kas[0]?.id || '', ke: '', tgl: hariIniISO(), nominal: '', uraian: '' })
+  const [saving, setSaving] = useState(false); const [error, setError] = useState('')
+  const simpan = async () => {
+    if (!f.ke || f.ke === f.dari) { setError('Pilih rekening tujuan berbeda.'); return }
+    setSaving(true); setError('')
+    const { error: err } = await supabase.rpc('keu_pindah', { p_dari: f.dari, p_ke: f.ke, p_tgl: f.tgl, p_nominal: Number(f.nominal) || 0, p_uraian: f.uraian || null })
+    setSaving(false); if (err) { setError(err.message.replace(/^.*0001: /, '')); return } onSaved()
+  }
+  const set = (k, v) => setF((s) => ({ ...s, [k]: v }))
+  return (
+    <ModalShell title="Pemindahan Kas" onClose={onClose} onSubmit={simpan} saving={saving} error={error}>
+      <div className="grid grid-cols-2 gap-3">
+        <Select label="Dari rekening" value={f.dari} onChange={(e) => set('dari', e.target.value)}>{kas.map((w) => <option key={w.id} value={w.id}>{w.nama}</option>)}</Select>
+        <Select label="Ke rekening" value={f.ke} onChange={(e) => set('ke', e.target.value)}><option value="">— pilih —</option>{kasGrup.filter((w) => w.id !== f.dari).map((w) => <option key={w.id} value={w.id}>{w.nama}</option>)}</Select>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Input label="Tanggal" type="date" value={f.tgl} onChange={(e) => set('tgl', e.target.value)} />
+        <Input label="Nominal (Rp)" type="number" value={f.nominal} onChange={(e) => set('nominal', e.target.value)} />
+      </div>
+      <Input label="Uraian (opsional)" value={f.uraian} onChange={(e) => set('uraian', e.target.value)} />
+      <p className="text-xs text-[var(--color-ink-soft)]">Dana BOS tidak boleh dipindah antar sumber dana atau antar unit.</p>
+    </ModalShell>
+  )
+}
+
+function JurnalUmumModal({ schoolId, grup, kas, onClose, onSaved }) {
+  const [tgl, setTgl] = useState(hariIniISO())
+  const [uraian, setUraian] = useState('')
+  const [baris, setBaris] = useState([{ akun: '', debit: '', kredit: '', kas_id: '' }, { akun: '', debit: '', kredit: '', kas_id: '' }])
+  const [saving, setSaving] = useState(false); const [error, setError] = useState('')
+  const setRow = (i, k, v) => setBaris((s) => s.map((r, j) => (j === i ? { ...r, [k]: v } : r)))
+  const totD = baris.reduce((s, r) => s + (Number(r.debit) || 0), 0)
+  const totK = baris.reduce((s, r) => s + (Number(r.kredit) || 0), 0)
+  const simpan = async () => {
+    if (!uraian.trim()) { setError('Uraian wajib diisi.'); return }
+    if (totD !== totK || totD === 0) { setError('Jurnal harus seimbang dan tidak nol.'); return }
+    const payload = baris.filter((r) => r.akun && (Number(r.debit) || Number(r.kredit))).map((r) => ({ akun: r.akun, debit: Number(r.debit) || 0, kredit: Number(r.kredit) || 0, kas_id: r.kas_id || null }))
+    setSaving(true); setError('')
+    const { error: err } = await supabase.rpc('keu_jurnal_umum', { p_unit: schoolId, p_grup: grup, p_tgl: tgl, p_uraian: uraian.trim(), p_baris: payload })
+    setSaving(false); if (err) { setError(err.message.replace(/^.*0001: /, '')); return } onSaved()
+  }
+  return (
+    <Modal open onClose={onClose} title="Jurnal Umum" width="max-w-3xl">
+      <div className="flex flex-col gap-3">
+        <div className="grid grid-cols-2 gap-3">
+          <Input label="Tanggal" type="date" value={tgl} onChange={(e) => setTgl(e.target.value)} />
+          <Input label="Uraian" value={uraian} onChange={(e) => setUraian(e.target.value)} />
+        </div>
+        <Table columns={['Akun', 'Debit', 'Kredit', 'Kas', '']}>
+          {baris.map((r, i) => (
+            <Tr key={i}>
+              <Td><Select value={r.akun} onChange={(e) => setRow(i, 'akun', e.target.value)}><option value="">—</option>{AKUN.map((a) => <option key={a.kode} value={a.kode}>{a.kode} {a.nama}</option>)}</Select></Td>
+              <Td><Input type="number" value={r.debit} onChange={(e) => setRow(i, 'debit', e.target.value)} /></Td>
+              <Td><Input type="number" value={r.kredit} onChange={(e) => setRow(i, 'kredit', e.target.value)} /></Td>
+              <Td><Select value={r.kas_id} onChange={(e) => setRow(i, 'kas_id', e.target.value)}><option value="">—</option>{kas.map((w) => <option key={w.id} value={w.id}>{w.nama}</option>)}</Select></Td>
+              <Td className="text-right">{baris.length > 2 && <button onClick={() => setBaris((s) => s.filter((_, j) => j !== i))} className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]"><Trash2 className="h-4 w-4" /></button>}</Td>
+            </Tr>
+          ))}
+        </Table>
+        <div className="flex items-center justify-between">
+          <Button size="sm" variant="outline" onClick={() => setBaris((s) => [...s, { akun: '', debit: '', kredit: '', kas_id: '' }])}><Plus className="h-4 w-4" /> Baris</Button>
+          <span className={`text-sm ${totD === totK ? 'text-[var(--color-ink-soft)]' : 'text-[var(--color-danger)]'}`}>Debit {formatRupiah(totD)} · Kredit {formatRupiah(totK)}</span>
+        </div>
+        <p className="text-xs text-[var(--color-ink-soft)]">Pengeluaran kas untuk belanja & pembelian aset harus lewat Pengajuan Belanja (fase berikutnya), bukan jurnal umum.</p>
+        {error && <p className="text-sm text-[var(--color-danger)]">{error}</p>}
+        <div className="flex justify-end gap-2"><Button variant="outline" onClick={onClose}>Batal</Button><Button onClick={simpan} disabled={saving}>{saving ? 'Menyimpan…' : 'Simpan'}</Button></div>
+      </div>
+    </Modal>
+  )
+}
+
+function TutupModal({ schoolId, grup, bulan, kas, saldoKas, onClose, onSaved }) {
+  const [nyata, setNyata] = useState(Object.fromEntries(kas.map((w) => [w.id, String(saldoKas(w.id))])))
+  const [ket, setKet] = useState('')
+  const [saving, setSaving] = useState(false); const [error, setError] = useState('')
+  const adaSelisih = kas.some((w) => (Number(nyata[w.id]) || 0) !== saldoKas(w.id))
+  const simpan = async () => {
+    if (adaSelisih && !ket.trim()) { setError('Ada selisih antara buku dan kas nyata — jelaskan pada catatan.'); return }
+    const rinci = kas.map((w) => ({ kas: w.id, nama: w.nama, buku: saldoKas(w.id), nyata: Number(nyata[w.id]) || 0, selisih: (Number(nyata[w.id]) || 0) - saldoKas(w.id) }))
+    setSaving(true); setError('')
+    const { error: err } = await supabase.rpc('keu_tutup_kas', { p_unit: schoolId, p_grup: grup, p_ym: bulan, p_rinci: rinci, p_ket: ket || null })
+    setSaving(false); if (err) { setError(err.message.replace(/^.*0001: /, '')); return } onSaved()
+  }
+  return (
+    <Modal open onClose={onClose} title={`Tutup Buku ${bulan}`} width="max-w-xl">
+      <div className="flex flex-col gap-3">
+        <p className="text-sm text-[var(--color-ink-soft)]">Masukkan kas fisik / saldo rekening koran per {bulan}. Setelah ditutup, transaksi bertanggal bulan ini terkunci.</p>
+        <Table columns={['Rekening', 'Saldo Buku', 'Kas Nyata', 'Selisih']}>
+          {kas.map((w) => { const bk = saldoKas(w.id); const ny = Number(nyata[w.id]) || 0; return (
+            <Tr key={w.id}><Td>{w.nama}</Td><Td>{formatRupiah(bk)}</Td>
+              <Td><Input type="number" value={nyata[w.id]} onChange={(e) => setNyata((s) => ({ ...s, [w.id]: e.target.value }))} /></Td>
+              <Td className={ny - bk ? 'text-[var(--color-danger)]' : ''}>{formatRupiah(ny - bk)}</Td></Tr>
+          ) })}
+        </Table>
+        <Textarea label="Catatan (wajib bila ada selisih)" rows={2} value={ket} onChange={(e) => setKet(e.target.value)} />
+        {error && <p className="text-sm text-[var(--color-danger)]">{error}</p>}
+        <div className="flex justify-end gap-2"><Button variant="outline" onClick={onClose}>Batal</Button><Button onClick={simpan} disabled={saving}>{saving ? 'Menyimpan…' : 'Tutup Bulan'}</Button></div>
+      </div>
+    </Modal>
+  )
+}
 // =========================================================================
 // TAB: LAPORAN — realisasi vs rencana RKAS, per unit per tahun.
 // =========================================================================
