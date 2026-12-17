@@ -15,7 +15,7 @@ import {
 import {
   SUMBER, grupDana, siklusDana, opsiPeriode, namaPeriode,
   STATUS_ANGGARAN, STATUS_ANGGARAN_BADGE, alokasiBos, totalPendapatan, totalBelanja, pagu,
-  num, jmlItem, cekKepatuhan, cekLarangan, grupAnggaran, akunKomp, namaAkun,
+  num, jmlItem, cekKepatuhan, cekLarangan, grupAnggaran, akunKomp, namaAkun, KOMP,
   AKUN, AKUN_BELANJA, AKUN_PENDAPATAN, BULAN_PENDEK,
 } from '../../lib/keuanganAnggaran'
 import {
@@ -84,6 +84,7 @@ export default function KeuanganManagement() {
       {active.kind === 'live-dashboard' && <DashboardTab canSeeAllUnits={canSeeAllUnits} mySchools={mySchools} />}
       {active.kind === 'live-rkas' && <AnggaranTab canSeeAllUnits={canSeeAllUnits} canDecide={canDecide} mySchools={mySchools} />}
       {active.kind === 'live-buku-kas' && <BukuKasTab canSeeAllUnits={canSeeAllUnits} canDecide={canDecide} mySchools={mySchools} />}
+      {active.kind === 'live-pemantauan-bos' && <PemantauanBosTab />}
       {active.kind === 'live-laporan' && <LaporanTab canSeeAllUnits={canSeeAllUnits} mySchools={mySchools} />}
     </div>
   )
@@ -1114,5 +1115,165 @@ function LaporanDetail({ schoolId, tahun }) {
         )}
       </SectionCard>
     </div>
+  )
+}
+
+// =========================================================================
+// TAB: PEMANTAUAN BOS (Yayasan) — read-only.
+// Konsolidasi aliran & pemakaian dana BOS tiap satuan pendidikan TANPA
+// memindahkan dana. Dana BOS tetap di rekening masing-masing sekolah
+// (Permendikdasmen 8/2026 Pasal 66: dilarang dipinjamkan/dipindahkan).
+// =========================================================================
+function PemantauanBosTab() {
+  const nowY = new Date().getFullYear()
+  const [tahun, setTahun] = useState(String(nowY))
+  const [data, setData] = useState(null)
+  const [detail, setDetail] = useState(null)
+
+  useEffect(() => {
+    let alive = true
+    setData(null)
+    ;(async () => {
+      const a = `${tahun}-01-01`, z = `${tahun}-12-31`
+      const [{ data: schools }, { data: ang }, { data: kas }, { data: jur }] = await Promise.all([
+        supabase.from('schools').select('id, nama, jenjang').order('jenjang'),
+        supabase.from('keu_anggaran').select('*, keu_anggaran_belanja(id, komp, vol, harga, buku)').in('sumber', ['BOS', 'BOSK', 'BOSA']).eq('periode', tahun).eq('status', 'disahkan'),
+        supabase.from('keu_kas').select('id, school_id').eq('grup', 'BOS'),
+        supabase.from('keu_jurnal').select('tgl, school_id, keu_jurnal_baris(akun, debit, kredit, kas_id, item_id)').eq('grup', 'BOS'),
+      ])
+      if (!alive) return
+      const jur2 = jur || []
+      const rows = (schools || []).map((s) => {
+        const sAng = (ang || []).filter((x) => x.school_id === s.id)
+        const reguler = sAng.find((x) => x.sumber === 'BOS') || null
+        const alokasi = sAng.reduce((t, x) => t + alokasiBos(x), 0)
+        const rencana = sAng.reduce((t, x) => t + totalBelanja(x.keu_anggaran_belanja), 0)
+        const kasIds = new Set((kas || []).filter((k) => k.school_id === s.id).map((k) => k.id))
+        const itemIds = new Set(sAng.flatMap((x) => (x.keu_anggaran_belanja || []).map((i) => i.id)))
+        const js = jur2.filter((j) => j.school_id === s.id)
+        const saldo = js.reduce((t, j) => t + (j.keu_jurnal_baris || []).reduce((u, b) => u + (b.kas_id && kasIds.has(b.kas_id) ? (b.debit || 0) - (b.kredit || 0) : 0), 0), 0)
+        const inYear = (j) => j.tgl >= a && j.tgl <= z
+        const diterima = js.filter(inYear).reduce((t, j) => t + (j.keu_jurnal_baris || []).reduce((u, b) => u + ((b.akun || '').startsWith('4-2') ? (b.kredit || 0) - (b.debit || 0) : 0), 0), 0)
+        const realisasi = js.filter(inYear).reduce((t, j) => t + (j.keu_jurnal_baris || []).reduce((u, b) => u + (b.item_id && itemIds.has(b.item_id) ? (b.debit || 0) - (b.kredit || 0) : 0), 0), 0)
+        const keras = reguler ? cekKepatuhan(reguler, reguler.keu_anggaran_belanja || [], []).filter((h) => !h.ok && h.keras) : []
+        // realisasi per item untuk rincian komponen
+        const realByItem = {}
+        for (const j of js) if (inYear(j)) for (const b of (j.keu_jurnal_baris || [])) if (b.item_id && itemIds.has(b.item_id)) realByItem[b.item_id] = (realByItem[b.item_id] || 0) + (b.debit || 0) - (b.kredit || 0)
+        return { s, sAng, reguler, alokasi, rencana, saldo, diterima, realisasi, keras, realByItem, ada: sAng.length > 0 || kasIds.size > 0 }
+      }).filter((r) => r.ada)
+      setData(rows)
+    })()
+    return () => { alive = false }
+  }, [tahun])
+
+  const tot = (data || []).reduce((t, r) => ({ alokasi: t.alokasi + r.alokasi, rencana: t.rencana + r.rencana, diterima: t.diterima + r.diterima, realisasi: t.realisasi + r.realisasi, saldo: t.saldo + r.saldo }), { alokasi: 0, rencana: 0, diterima: 0, realisasi: 0, saldo: 0 })
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-end gap-2">
+        <Select label="Tahun Anggaran" containerClassName="w-44" value={tahun} onChange={(e) => setTahun(e.target.value)}>
+          {[nowY - 1, nowY, nowY + 1].map((y) => <option key={y} value={String(y)}>{y}</option>)}
+        </Select>
+      </div>
+      <p className="rounded-md bg-[var(--color-navy-50)] px-3 py-2 text-sm text-[var(--color-ink)]">
+        Pemantauan ini <b>tidak memindahkan dana</b>. Dana BOS tetap di rekening masing-masing satuan pendidikan dan dikelola sekolah; Yayasan hanya memantau aliran & pemakaiannya (Permendikdasmen 8/2026 Pasal 66 melarang meminjamkan/memindahkan dana BOS).
+      </p>
+
+      {data === null ? <FullPageSpinner /> : (
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <StatCard label="Alokasi BOS" value={formatRupiah(tot.alokasi)} />
+            <StatCard label="Rencana (RKAS)" value={formatRupiah(tot.rencana)} />
+            <StatCard label="Diterima" value={formatRupiah(tot.diterima)} accent="success" />
+            <StatCard label="Realisasi" value={formatRupiah(tot.realisasi)} accent="gold" />
+            <StatCard label="Saldo Kas BOS" value={formatRupiah(tot.saldo)} />
+          </div>
+          <SectionCard title={`Pemantauan BOS per Satuan Pendidikan — Tahun Anggaran ${tahun}`} description="Alokasi & rencana dari RKAS disahkan; diterima, realisasi, dan saldo dari jurnal kas BOS tiap sekolah.">
+            {data.length === 0 ? (
+              <EmptyState icon={FileBarChart} title="Belum ada data BOS" description="Belum ada RKAS BOS disahkan atau transaksi kas BOS untuk tahun ini." />
+            ) : (
+              <Table columns={['Sekolah', 'Alokasi', 'Rencana', 'Diterima', 'Realisasi', 'Saldo Kas', '% Serap', 'Kepatuhan', '']}>
+                {data.map((r) => (
+                  <Tr key={r.s.id}>
+                    <Td className="font-medium">{r.s.jenjang} — {r.s.nama}</Td>
+                    <Td>{formatRupiah(r.alokasi)}</Td>
+                    <Td>{formatRupiah(r.rencana)}</Td>
+                    <Td className="text-[var(--color-success)]">{formatRupiah(r.diterima)}</Td>
+                    <Td>{formatRupiah(r.realisasi)}</Td>
+                    <Td className="font-medium">{formatRupiah(r.saldo)}</Td>
+                    <Td>{r.alokasi ? Math.round((r.realisasi / r.alokasi) * 100) : 0}%</Td>
+                    <Td>{r.reguler ? <Badge color={r.keras.length ? 'danger' : 'success'}>{r.keras.length ? `${r.keras.length} perlu perbaikan` : 'Memenuhi'}</Badge> : <span className="text-xs text-[var(--color-ink-soft)]">belum ada RKAS</span>}</Td>
+                    <Td><button onClick={() => setDetail(r)} className="text-sm font-medium text-[var(--color-navy)] hover:underline">Rincian →</button></Td>
+                  </Tr>
+                ))}
+                <Tr>
+                  <Td className="font-semibold">Jumlah</Td>
+                  <Td className="font-semibold">{formatRupiah(tot.alokasi)}</Td>
+                  <Td className="font-semibold">{formatRupiah(tot.rencana)}</Td>
+                  <Td className="font-semibold text-[var(--color-success)]">{formatRupiah(tot.diterima)}</Td>
+                  <Td className="font-semibold">{formatRupiah(tot.realisasi)}</Td>
+                  <Td className="font-semibold">{formatRupiah(tot.saldo)}</Td>
+                  <Td colSpan={3} />
+                </Tr>
+              </Table>
+            )}
+          </SectionCard>
+        </>
+      )}
+
+      {detail && <PemantauanBosDetail row={detail} onClose={() => setDetail(null)} />}
+    </div>
+  )
+}
+
+function PemantauanBosDetail({ row, onClose }) {
+  const items = (row.reguler?.keu_anggaran_belanja || [])
+  const perKomp = KOMP.filter((k) => !k.smk).map((k) => {
+    const its = items.filter((i) => i.komp === k.id)
+    const rencana = its.reduce((t, i) => t + jmlItem(i), 0)
+    const realisasi = its.reduce((t, i) => t + (row.realByItem[i.id] || 0), 0)
+    return { k, rencana, realisasi }
+  }).filter((x) => x.rencana || x.realisasi)
+  const hasil = row.reguler ? cekKepatuhan(row.reguler, items, []) : []
+  return (
+    <Modal open onClose={onClose} title={`Pemantauan BOS — ${row.s.jenjang} ${row.s.nama}`} width="max-w-2xl">
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <StatCard label="Alokasi" value={formatRupiah(row.alokasi)} />
+          <StatCard label="Diterima" value={formatRupiah(row.diterima)} accent="success" />
+          <StatCard label="Realisasi" value={formatRupiah(row.realisasi)} accent="gold" />
+          <StatCard label="Saldo Kas" value={formatRupiah(row.saldo)} />
+        </div>
+        {!row.reguler ? <EmptyState icon={FileBarChart} title="Belum ada RKAS BOS Reguler disahkan" /> : (
+          <>
+            <SectionCard title="Rencana vs Realisasi per Komponen">
+              {perKomp.length === 0 ? <EmptyState icon={FileBarChart} title="Belum ada rincian" /> : (
+                <Table columns={['Komp', 'Komponen', 'Rencana', 'Realisasi', '% Serap']}>
+                  {perKomp.map(({ k, rencana, realisasi }) => (
+                    <Tr key={k.id}>
+                      <Td>{k.id}</Td><Td>{k.nama}</Td>
+                      <Td>{formatRupiah(rencana)}</Td>
+                      <Td>{formatRupiah(realisasi)}</Td>
+                      <Td>{rencana ? Math.round((realisasi / rencana) * 100) : 0}%</Td>
+                    </Tr>
+                  ))}
+                </Table>
+              )}
+            </SectionCard>
+            <SectionCard title="Uji Kepatuhan RKAS">
+              <div className="flex flex-col divide-y divide-[var(--color-border)]">
+                {hasil.map((h) => (
+                  <div key={h.id} className="flex items-center justify-between gap-3 py-2">
+                    <p className="text-[13px] text-[var(--color-ink)]">{h.ok ? '✓' : '✗'} {h.t}{h.dasar ? ` · ${h.dasar}` : ''}</p>
+                    <Badge color={h.ok ? 'success' : 'danger'}>{typeof h.p === 'number' && h.batas ? `${h.p.toFixed(1)}%` : (h.ok ? 'OK' : 'Perbaiki')}</Badge>
+                  </div>
+                ))}
+              </div>
+            </SectionCard>
+          </>
+        )}
+        <div className="flex justify-end"><Button variant="outline" onClick={onClose}>Tutup</Button></div>
+      </div>
+    </Modal>
   )
 }

@@ -95,6 +95,7 @@ export const KEUANGAN_AREAS = [
   { slug: 'dashboard', label: 'Dashboard', kind: 'live-dashboard', modul: 'keu_dashboard' },
   { slug: 'rkas', label: 'RKAS / Anggaran', kind: 'live-rkas', modul: 'keu_rkas' },
   { slug: 'buku-kas', label: 'Buku Kas', kind: 'live-buku-kas', modul: 'keu_bukukas' },
+  { slug: 'pemantauan-bos', label: 'Pemantauan BOS', kind: 'live-pemantauan-bos', modul: 'keu_laporan' },
   { slug: 'laporan', label: 'Laporan', kind: 'live-laporan', modul: 'keu_laporan' },
 ]
 
