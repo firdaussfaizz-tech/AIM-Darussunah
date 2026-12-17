@@ -53,3 +53,17 @@ export function bukuPajakBulan(jurnals, ym) {
   for (const j of urut) { if (j.tgl < a || j.tgl > z) continue; const n = pajakNet(j); if (!n) continue; saldo += n; baris.push({ id: j.id, tgl: j.tgl, no: j.no, uraian: j.uraian, potong: n > 0 ? n : 0, setor: n < 0 ? -n : 0, saldo }) }
   return { saldoAwal, baris, saldoAkhir: saldo }
 }
+
+// ---- Pengajuan belanja (Fase 3) ----
+export const STATUS_AJUAN = {
+  diajukan: 'Menunggu verifikasi', diverifikasi: 'Menunggu kepala unit', naik: 'Menunggu Yayasan',
+  disetujui: 'Siap dibayar', dibayar: 'Menunggu LPJ', selesai: 'Selesai', ditolak: 'Ditolak', dibatalkan: 'Dikoreksi',
+}
+export const STATUS_AJUAN_BADGE = {
+  diajukan: 'gold', diverifikasi: 'gold', naik: 'gold', disetujui: 'navy', dibayar: 'gold', selesai: 'success', ditolak: 'danger', dibatalkan: 'neutral',
+}
+export const BUKTI_BELANJA = [
+  ['siap', 'Persiapan belanja (perencanaan)'], ['banding', 'Perbandingan harga (≥2 penyedia)'], ['nego', 'Negosiasi'],
+  ['sepakat', 'Kesepakatan belanja'], ['terima', 'Pemeriksaan & penerimaan barang/jasa'], ['bayar', 'Pembayaran'],
+]
+export const PAJAK_JENIS = { PPh21: ['PPh 21', 2.5], PPh23: ['PPh 23 jasa', 2], PPh42S: ['PPh 4(2) sewa tanah/bangunan', 10], PPh42K: ['PPh 4(2) jasa konstruksi', 1.75] }

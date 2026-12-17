@@ -15,11 +15,12 @@ import {
 import {
   SUMBER, grupDana, siklusDana, opsiPeriode, namaPeriode,
   STATUS_ANGGARAN, STATUS_ANGGARAN_BADGE, alokasiBos, totalPendapatan, totalBelanja, pagu,
-  num, jmlItem, cekKepatuhan, cekLarangan, grupAnggaran, akunKomp, namaAkun, KOMP,
+  num, jmlItem, cekKepatuhan, cekLarangan, grupAnggaran, akunKomp, namaAkun, namaKomp, KOMP,
   AKUN, AKUN_BELANJA, AKUN_PENDAPATAN, BULAN_PENDEK,
 } from '../../lib/keuanganAnggaran'
 import {
   KODE_JURNAL, GRUP_KAS, JENIS_KAS, AKUN_KAS, saldoKasSet, bukuKasBulan, bukuPajakBulan,
+  STATUS_AJUAN, STATUS_AJUAN_BADGE, BUKTI_BELANJA, PAJAK_JENIS,
 } from '../../lib/keuanganBukuKas'
 
 // Unit yang dikelola pengguna (school manager) + pemilihan unit aktif.
@@ -83,6 +84,7 @@ export default function KeuanganManagement() {
 
       {active.kind === 'live-dashboard' && <DashboardTab canSeeAllUnits={canSeeAllUnits} mySchools={mySchools} />}
       {active.kind === 'live-rkas' && <AnggaranTab canSeeAllUnits={canSeeAllUnits} canDecide={canDecide} mySchools={mySchools} />}
+      {active.kind === 'live-pengajuan' && <PengajuanTab canSeeAllUnits={canSeeAllUnits} canDecide={canDecide} mySchools={mySchools} />}
       {active.kind === 'live-buku-kas' && <BukuKasTab canSeeAllUnits={canSeeAllUnits} canDecide={canDecide} mySchools={mySchools} />}
       {active.kind === 'live-pemantauan-bos' && <PemantauanBosTab />}
       {active.kind === 'live-laporan' && <LaporanTab canSeeAllUnits={canSeeAllUnits} mySchools={mySchools} />}
@@ -1271,6 +1273,289 @@ function PemantauanBosDetail({ row, onClose }) {
               </div>
             </SectionCard>
           </>
+        )}
+        <div className="flex justify-end"><Button variant="outline" onClick={onClose}>Tutup</Button></div>
+      </div>
+    </Modal>
+  )
+}
+
+// =========================================================================
+// TAB: PENGAJUAN BELANJA (rantai lengkap)
+// pemohon ajukan → verifikasi (bukti+pajak) → setuju kepala → naik Yayasan
+// (bila > ambang, non-BOS) → bayar (posting BK) → LPJ (uang muka).
+// =========================================================================
+function PengajuanTab({ canSeeAllUnits, canDecide, mySchools }) {
+  const { schools } = useUnitFilter(canSeeAllUnits, mySchools)
+  const [unit, setUnit] = useState(canSeeAllUnits ? '' : (mySchools[0]?.id || ''))
+  const unitOptions = useMemo(() => {
+    const base = (schools || []).map((s) => ({ id: s.id, label: `${s.jenjang} — ${s.nama}` }))
+    return canSeeAllUnits ? [...base, { id: 'YYS', label: 'Yayasan (pusat)' }] : base
+  }, [schools, canSeeAllUnits])
+  const managesUnit = (unit === 'YYS' ? canDecide : mySchools.some((s) => s.id === unit)) || canDecide
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-end gap-2">
+        <Select label="Unit" containerClassName="w-56" value={unit} onChange={(e) => setUnit(e.target.value)}>
+          {canSeeAllUnits && <option value="">— Pilih unit —</option>}
+          {unitOptions.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
+        </Select>
+      </div>
+      {canSeeAllUnits && !unit ? <p className="text-sm text-[var(--color-ink-soft)]">Pilih unit lebih dulu.</p>
+        : <PengajuanList key={unit} unit={unit} managesUnit={managesUnit} canDecide={canDecide} />}
+    </div>
+  )
+}
+
+function PengajuanList({ unit, managesUnit, canDecide }) {
+  const schoolId = unitToSchoolId(unit)
+  const [rows, setRows] = useState(null)
+  const [filter, setFilter] = useState('aktif')
+  const [error, setError] = useState('')
+  const [modal, setModal] = useState(null)
+  const [arg, setArg] = useState(null)
+
+  const load = useCallback(async () => {
+    setError('')
+    let q = supabase.from('keu_ajuan').select('*')
+    q = schoolId === null ? q.is('school_id', null) : q.eq('school_id', schoolId)
+    const { data } = await q.order('tgl', { ascending: false }).order('created_at', { ascending: false })
+    setRows(data || [])
+  }, [schoolId])
+  useEffect(() => { load() }, [load])
+
+  const rpc = async (fn, args) => {
+    setError('')
+    const { error: err } = await supabase.rpc(fn, args)
+    if (err) { setError(err.message.replace(/^.*0001: /, '')); return false }
+    load(); return true
+  }
+  const tolak = (a) => { const ket = window.prompt('Alasan penolakan:'); if (ket === null) return; if (!ket.trim()) { setError('Alasan wajib diisi.'); return } rpc('keu_ajuan_tolak', { p_id: a.id, p_ket: ket }) }
+
+  if (rows === null) return <FullPageSpinner />
+  const tampil = rows.filter((a) => filter === 'semua' ? true : filter === 'selesai' ? ['selesai', 'ditolak', 'dibatalkan'].includes(a.status) : !['selesai', 'ditolak', 'dibatalkan'].includes(a.status))
+
+  const aksiBtns = (a) => {
+    if (!(managesUnit || canDecide)) return null
+    const B = []
+    if (a.status === 'diajukan') B.push(<Button key="v" size="sm" variant="outline" onClick={() => { setArg(a); setModal('verifikasi') }}>Verifikasi</Button>)
+    if (a.status === 'diverifikasi') B.push(<Button key="s" size="sm" variant="outline" onClick={() => rpc('keu_ajuan_setuju', { p_id: a.id })}>Setujui</Button>)
+    if (a.status === 'naik') B.push(<Button key="y" size="sm" variant="outline" onClick={() => rpc('keu_ajuan_setujuY', { p_id: a.id })}>Setujui (Yayasan)</Button>)
+    if (a.status === 'disetujui') B.push(<Button key="b" size="sm" onClick={() => { setArg(a); setModal('bayar') }}>Bayar</Button>)
+    if (a.status === 'dibayar') B.push(<Button key="l" size="sm" onClick={() => { setArg(a); setModal('lpj') }}>LPJ</Button>)
+    if (['diajukan', 'diverifikasi', 'naik'].includes(a.status)) B.push(<button key="t" onClick={() => tolak(a)} className="text-xs text-[var(--color-danger)] hover:underline">Tolak</button>)
+    return <div className="flex items-center justify-end gap-1.5">{B}</div>
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      {error && <p className="rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-sm text-[var(--color-danger)]">{error}</p>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex gap-1">
+          {[['aktif', 'Berjalan'], ['selesai', 'Selesai/Ditolak'], ['semua', 'Semua']].map(([v, l]) => (
+            <button key={v} onClick={() => setFilter(v)} className={`rounded-md px-3 py-1.5 text-[13px] font-medium ${filter === v ? 'bg-[var(--color-navy)] text-white' : 'bg-[var(--color-paper)] text-[var(--color-ink-soft)]'}`}>{l}</button>
+          ))}
+        </div>
+        <Button size="sm" variant="outline" onClick={() => { setArg(null); setModal('buat') }}><Plus className="h-4 w-4" /> Ajukan Belanja</Button>
+      </div>
+      <SectionCard title="Pengajuan Belanja" description="Realisasi memotong sisa anggaran. Pembayaran menghasilkan jurnal kas keluar (BK).">
+        {tampil.length === 0 ? <EmptyState icon={ClipboardList} title="Belum ada pengajuan" /> : (
+          <Table columns={['No. / Tgl', 'Uraian', 'Komponen', 'Nominal', 'Status', managesUnit || canDecide ? '' : null].filter((c) => c !== null)}>
+            {tampil.map((a) => (
+              <Tr key={a.id} onClick={() => { setArg(a); setModal('detail') }}>
+                <Td className="text-xs">{a.no}<span className="block text-[var(--color-ink-soft)]">{formatDate(a.tgl)}</span></Td>
+                <Td>{a.uraian}<span className="block text-[11px] text-[var(--color-ink-soft)]">{a.penerima} · {a.jenis === 'UM' ? 'Uang muka' : 'Langsung'} · {a.metode}</span></Td>
+                <Td className="text-xs">{a.komp ? `${a.komp} · ${namaKomp(a.sumber, a.komp)}` : '—'}<span className="block text-[10px] text-[var(--color-ink-soft)]">{a.sumber}</span></Td>
+                <Td className="font-medium">{formatRupiah(a.nominal)}</Td>
+                <Td><Badge color={STATUS_AJUAN_BADGE[a.status]}>{STATUS_AJUAN[a.status]}</Badge></Td>
+                {(managesUnit || canDecide) && <Td className="text-right" onClick={(ev) => ev.stopPropagation()}>{aksiBtns(a)}</Td>}
+              </Tr>
+            ))}
+          </Table>
+        )}
+      </SectionCard>
+
+      {modal === 'buat' && <BuatAjuanModal schoolId={schoolId} onClose={() => setModal(null)} onSaved={() => { setModal(null); load() }} />}
+      {modal === 'verifikasi' && <VerifikasiModal ajuan={arg} onClose={() => setModal(null)} onSaved={() => { setModal(null); load() }} />}
+      {modal === 'bayar' && <BayarModal ajuan={arg} schoolId={schoolId} onClose={() => setModal(null)} onSaved={() => { setModal(null); load() }} />}
+      {modal === 'lpj' && <LpjModal ajuan={arg} onClose={() => setModal(null)} onSaved={() => { setModal(null); load() }} />}
+      {modal === 'detail' && <DetailAjuanModal ajuan={arg} onClose={() => setModal(null)} />}
+    </div>
+  )
+}
+
+function PajakEditor({ value, onChange }) {
+  const list = value || []
+  const add = () => onChange([...list, { jenis: 'PPh23', dpp: '', nilai: '' }])
+  const set = (i, k, v) => onChange(list.map((r, j) => (j === i ? { ...r, [k]: v } : r)))
+  const del = (i) => onChange(list.filter((_, j) => j !== i))
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-[13px] font-medium text-[var(--color-ink)]">Potongan pajak (opsional)</p>
+      {list.map((r, i) => (
+        <div key={i} className="grid grid-cols-[1fr_1fr_1fr_auto] items-center gap-2">
+          <Select value={r.jenis} onChange={(e) => { const rate = (PAJAK_JENIS[e.target.value] || [])[1] || 0; set(i, 'jenis', e.target.value); if (r.dpp) set(i, 'nilai', Math.round(Number(r.dpp) * rate / 100)) }}>
+            {Object.entries(PAJAK_JENIS).map(([k, v]) => <option key={k} value={k}>{v[0]}</option>)}
+          </Select>
+          <Input type="number" placeholder="DPP" value={r.dpp} onChange={(e) => { const rate = (PAJAK_JENIS[r.jenis] || [])[1] || 0; set(i, 'dpp', e.target.value); set(i, 'nilai', Math.round(Number(e.target.value) * rate / 100)) }} />
+          <Input type="number" placeholder="Nilai potong" value={r.nilai} onChange={(e) => set(i, 'nilai', e.target.value)} />
+          <button onClick={() => del(i)} className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]"><Trash2 className="h-4 w-4" /></button>
+        </div>
+      ))}
+      <Button size="sm" variant="outline" onClick={add}><Plus className="h-4 w-4" /> Pajak</Button>
+    </div>
+  )
+}
+
+function BuatAjuanModal({ schoolId, onClose, onSaved }) {
+  const [opts, setOpts] = useState([])
+  const [f, setF] = useState({ item_id: '', tgl: hariIniISO(), nominal: '', uraian: '', penerima: '', jenis: 'LS', metode: 'Penyedia', npwp: '', tautan: '' })
+  const [sisa, setSisa] = useState(null)
+  const [saving, setSaving] = useState(false); const [error, setError] = useState('')
+  useEffect(() => {
+    let q = supabase.from('keu_anggaran').select('id, sumber, periode, keu_anggaran_belanja(id, komp, uraian, vol, harga, akun)').eq('status', 'disahkan')
+    q = schoolId === null ? q.is('school_id', null) : q.eq('school_id', schoolId)
+    q.then(({ data }) => {
+      const o = []
+      for (const a of (data || [])) for (const i of (a.keu_anggaran_belanja || [])) o.push({ id: i.id, sumber: a.sumber, label: `${a.sumber} · ${i.komp || '-'} · ${i.uraian} (Rp${(Number(i.vol) * Number(i.harga)).toLocaleString('id-ID')})`, uraian: i.uraian })
+      setOpts(o)
+    })
+  }, [schoolId])
+  const pilihItem = async (id) => {
+    const o = opts.find((x) => x.id === id)
+    setF((s) => ({ ...s, item_id: id, uraian: s.uraian || o?.uraian || '' }))
+    setSisa(null)
+    if (id) { const { data } = await supabase.rpc('keu_item_sisa', { p_item_id: id }); setSisa(Number(data) || 0) }
+  }
+  const set = (k, v) => setF((s) => ({ ...s, [k]: v }))
+  const simpan = async () => {
+    if (!f.item_id) { setError('Pilih rincian anggaran.'); return }
+    if (!f.uraian.trim() || !f.penerima.trim()) { setError('Uraian dan penerima wajib diisi.'); return }
+    setSaving(true); setError('')
+    const { error: err } = await supabase.rpc('keu_ajuan_buat', { p_item_id: f.item_id, p_tgl: f.tgl, p_nominal: Number(f.nominal) || 0, p_uraian: f.uraian.trim(), p_penerima: f.penerima.trim(), p_jenis: f.jenis, p_metode: f.metode, p_npwp: f.npwp || null, p_tautan: f.tautan || null })
+    setSaving(false); if (err) { setError(err.message.replace(/^.*0001: /, '')); return } onSaved()
+  }
+  return (
+    <ModalShell title="Ajukan Belanja" onClose={onClose} onSubmit={simpan} saving={saving} error={error}>
+      <Select label="Rincian anggaran (disahkan)" value={f.item_id} onChange={(e) => pilihItem(e.target.value)}>
+        <option value="">— pilih —</option>
+        {opts.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+      </Select>
+      {sisa !== null && <p className={`text-xs ${sisa <= 0 ? 'text-[var(--color-danger)]' : 'text-[var(--color-ink-soft)]'}`}>Sisa anggaran rincian ini: <b>{formatRupiah(sisa)}</b></p>}
+      <div className="grid grid-cols-2 gap-3">
+        <Input label="Tanggal" type="date" value={f.tgl} onChange={(e) => set('tgl', e.target.value)} />
+        <Input label="Nominal (Rp)" type="number" value={f.nominal} onChange={(e) => set('nominal', e.target.value)} />
+      </div>
+      <Input label="Uraian" value={f.uraian} onChange={(e) => set('uraian', e.target.value)} />
+      <Input label="Penerima / penyedia" value={f.penerima} onChange={(e) => set('penerima', e.target.value)} />
+      <div className="grid grid-cols-3 gap-3">
+        <Select label="Jenis" value={f.jenis} onChange={(e) => set('jenis', e.target.value)}><option value="LS">Langsung (LS)</option><option value="UM">Uang muka (UM)</option></Select>
+        <Select label="Metode" value={f.metode} onChange={(e) => set('metode', e.target.value)}><option>Penyedia</option><option>SIPLah</option><option>Honor</option></Select>
+        <Input label="NPWP (opsional)" value={f.npwp} onChange={(e) => set('npwp', e.target.value)} />
+      </div>
+      <Input label="Tautan dokumen (opsional)" value={f.tautan} onChange={(e) => set('tautan', e.target.value)} />
+    </ModalShell>
+  )
+}
+
+function VerifikasiModal({ ajuan, onClose, onSaved }) {
+  const [pajak, setPajak] = useState(ajuan.pajak || [])
+  const [bukti, setBukti] = useState(ajuan.bukti || {})
+  const [saving, setSaving] = useState(false); const [error, setError] = useState('')
+  const simpan = async () => {
+    setSaving(true); setError('')
+    const pj = pajak.filter((p) => Number(p.nilai) > 0).map((p) => ({ jenis: p.jenis, dpp: Number(p.dpp) || 0, nilai: Number(p.nilai) || 0 }))
+    const { error: err } = await supabase.rpc('keu_ajuan_verifikasi', { p_id: ajuan.id, p_pajak: pj, p_bukti: bukti })
+    setSaving(false); if (err) { setError(err.message.replace(/^.*0001: /, '')); return } onSaved()
+  }
+  return (
+    <ModalShell title={`Verifikasi — ${ajuan.uraian}`} onClose={onClose} onSubmit={simpan} saving={saving} error={error}>
+      <p className="text-sm text-[var(--color-ink-soft)]">Nominal {formatRupiah(ajuan.nominal)} · {ajuan.penerima}</p>
+      <div>
+        <p className="mb-1 text-[13px] font-medium text-[var(--color-ink)]">Kelengkapan bukti {ajuan.grup === 'BOS' && <span className="text-[var(--color-ink-soft)]">(BOS: minimal pemeriksaan & kesepakatan)</span>}</p>
+        <div className="grid grid-cols-2 gap-1">
+          {BUKTI_BELANJA.filter(([k]) => k !== 'bayar').map(([k, l]) => (
+            <label key={k} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!bukti[k]} onChange={(e) => setBukti((s) => ({ ...s, [k]: e.target.checked }))} /> {l}</label>
+          ))}
+        </div>
+      </div>
+      <PajakEditor value={pajak} onChange={setPajak} />
+    </ModalShell>
+  )
+}
+
+function BayarModal({ ajuan, schoolId, onClose, onSaved }) {
+  const [kas, setKas] = useState([])
+  const [f, setF] = useState({ kasId: '', tgl: hariIniISO() })
+  const [saving, setSaving] = useState(false); const [error, setError] = useState('')
+  useEffect(() => {
+    let q = supabase.from('keu_kas').select('*').eq('grup', ajuan.grup)
+    q = schoolId === null ? q.is('school_id', null) : q.eq('school_id', schoolId)
+    q.order('jenis').then(({ data }) => { setKas(data || []); setF((s) => ({ ...s, kasId: data?.[0]?.id || '' })) })
+  }, [schoolId, ajuan.grup])
+  const simpan = async () => {
+    if (!f.kasId) { setError('Pilih rekening pembayar.'); return }
+    setSaving(true); setError('')
+    const { error: err } = await supabase.rpc('keu_ajuan_bayar', { p_id: ajuan.id, p_kas_id: f.kasId, p_tgl: f.tgl })
+    setSaving(false); if (err) { setError(err.message.replace(/^.*0001: /, '')); return } onSaved()
+  }
+  const pj = (ajuan.pajak || []).reduce((s, p) => s + (Number(p.nilai) || 0), 0)
+  return (
+    <ModalShell title={`Bayar — ${ajuan.uraian}`} onClose={onClose} onSubmit={simpan} saving={saving} error={error}>
+      <p className="text-sm text-[var(--color-ink-soft)]">{ajuan.jenis === 'UM' ? 'Uang muka' : 'Pembayaran langsung'} {formatRupiah(ajuan.nominal)}{pj ? ` · pajak dipotong ${formatRupiah(pj)} → kas keluar ${formatRupiah(ajuan.nominal - pj)}` : ''}</p>
+      <Select label="Rekening pembayar" value={f.kasId} onChange={(e) => setF((s) => ({ ...s, kasId: e.target.value }))}>
+        <option value="">— pilih —</option>{kas.map((w) => <option key={w.id} value={w.id}>{w.nama} ({w.jenis})</option>)}
+      </Select>
+      <Input label="Tanggal bayar" type="date" value={f.tgl} onChange={(e) => setF((s) => ({ ...s, tgl: e.target.value }))} />
+      {ajuan.grup === 'BOS' && ajuan.metode !== 'Honor' && <p className="text-xs text-[var(--color-ink-soft)]">Dana BOS: pastikan bukti pemeriksaan/penerimaan (dan kesepakatan bila &gt; Rp1 jt) sudah dicentang saat verifikasi.</p>}
+    </ModalShell>
+  )
+}
+
+function LpjModal({ ajuan, onClose, onSaved }) {
+  const [f, setF] = useState({ tgl: hariIniISO(), realisasi: String(ajuan.nominal) })
+  const [pajak, setPajak] = useState(ajuan.pajak || [])
+  const [saving, setSaving] = useState(false); const [error, setError] = useState('')
+  const simpan = async () => {
+    setSaving(true); setError('')
+    const pj = pajak.filter((p) => Number(p.nilai) > 0).map((p) => ({ jenis: p.jenis, dpp: Number(p.dpp) || 0, nilai: Number(p.nilai) || 0 }))
+    const { error: err } = await supabase.rpc('keu_ajuan_lpj', { p_id: ajuan.id, p_tgl: f.tgl, p_realisasi: Number(f.realisasi) || 0, p_pajak: pj })
+    setSaving(false); if (err) { setError(err.message.replace(/^.*0001: /, '')); return } onSaved()
+  }
+  return (
+    <ModalShell title={`LPJ Uang Muka — ${ajuan.uraian}`} onClose={onClose} onSubmit={simpan} saving={saving} error={error}>
+      <p className="text-sm text-[var(--color-ink-soft)]">Uang muka {formatRupiah(ajuan.nominal)}. Sisa yang tak terpakai dikembalikan ke kas otomatis.</p>
+      <div className="grid grid-cols-2 gap-3">
+        <Input label="Tanggal LPJ" type="date" value={f.tgl} onChange={(e) => setF((s) => ({ ...s, tgl: e.target.value }))} />
+        <Input label="Realisasi (Rp)" type="number" value={f.realisasi} onChange={(e) => setF((s) => ({ ...s, realisasi: e.target.value }))} />
+      </div>
+      <PajakEditor value={pajak} onChange={setPajak} />
+    </ModalShell>
+  )
+}
+
+function DetailAjuanModal({ ajuan, onClose }) {
+  const pj = (ajuan.pajak || []).reduce((s, p) => s + (Number(p.nilai) || 0), 0)
+  return (
+    <Modal open onClose={onClose} title={`Pengajuan ${ajuan.no}`} width="max-w-2xl">
+      <div className="flex flex-col gap-3 text-sm">
+        <div className="grid grid-cols-2 gap-2">
+          <p><span className="text-[var(--color-ink-soft)]">Tanggal:</span> {formatDate(ajuan.tgl)}</p>
+          <p><span className="text-[var(--color-ink-soft)]">Status:</span> <Badge color={STATUS_AJUAN_BADGE[ajuan.status]}>{STATUS_AJUAN[ajuan.status]}</Badge></p>
+          <p><span className="text-[var(--color-ink-soft)]">Uraian:</span> {ajuan.uraian}</p>
+          <p><span className="text-[var(--color-ink-soft)]">Penerima:</span> {ajuan.penerima}</p>
+          <p><span className="text-[var(--color-ink-soft)]">Komponen:</span> {ajuan.komp ? `${ajuan.komp} · ${namaKomp(ajuan.sumber, ajuan.komp)}` : '—'}</p>
+          <p><span className="text-[var(--color-ink-soft)]">Akun:</span> {ajuan.akun ? `${ajuan.akun} ${namaAkun(ajuan.akun)}` : '—'}</p>
+          <p><span className="text-[var(--color-ink-soft)]">Nominal:</span> <b>{formatRupiah(ajuan.nominal)}</b></p>
+          <p><span className="text-[var(--color-ink-soft)]">Jenis/Metode:</span> {ajuan.jenis === 'UM' ? 'Uang muka' : 'Langsung'} · {ajuan.metode}</p>
+          {pj > 0 && <p><span className="text-[var(--color-ink-soft)]">Pajak:</span> {formatRupiah(pj)}</p>}
+          {ajuan.realisasi != null && <p><span className="text-[var(--color-ink-soft)]">Realisasi LPJ:</span> {formatRupiah(ajuan.realisasi)}</p>}
+        </div>
+        {Array.isArray(ajuan.log) && ajuan.log.length > 0 && (
+          <div className="border-t border-[var(--color-border)] pt-2">
+            <p className="mb-1 text-[13px] font-medium text-[var(--color-ink)]">Riwayat</p>
+            <ul className="flex flex-col gap-1">{ajuan.log.map((l, i) => <li key={i} className="text-[13px] text-[var(--color-ink-soft)]"><b className="text-[var(--color-ink)]">{l.aksi}</b>{l.ket ? ` — ${l.ket}` : ''} <span className="text-[11px]">{l.waktu ? formatDate(l.waktu) : ''}</span></li>)}</ul>
+          </div>
         )}
         <div className="flex justify-end"><Button variant="outline" onClick={onClose}>Tutup</Button></div>
       </div>
