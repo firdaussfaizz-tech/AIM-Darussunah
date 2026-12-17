@@ -43,12 +43,22 @@ export const AKUN_BELANJA = AKUN.filter((a) => (a.tipe === 'B' && a.kode !== '5-
 export const AKUN_PENDAPATAN = AKUN.filter((a) => a.tipe === 'P')
 
 // Komponen BOS Reguler — Pasal 42 ayat (1) Permendikdasmen 8/2026.
+// snp = Standar Nasional Pendidikan yang paling terkait (acuan pemetaan RKAS/ARKAS).
 export const KOMP = [
-  ['a', 'Penerimaan murid baru', '5-2300'], ['b', 'Pengembangan perpustakaan', '1-2400'], ['c', 'Pembelajaran dan ekstrakurikuler', '5-2100'],
-  ['d', 'Asesmen dan evaluasi pembelajaran', '5-2200'], ['e', 'Administrasi kegiatan sekolah', '5-2600'], ['f', 'Pengembangan profesi guru dan tenaga kependidikan', '5-2400'],
-  ['g', 'Langganan daya dan jasa', '5-2700'], ['h', 'Pemeliharaan sarana dan prasarana', '5-2800'], ['i', 'Penyediaan alat multimedia pembelajaran', '1-2300'],
-  ['j', 'Peningkatan kompetensi keahlian (khusus SMK/SMALB)', '5-2100', 1], ['k', 'Keterserapan lulusan (khusus SMK/SMALB)', '5-2100', 1], ['l', 'Pembayaran honor', '5-1100'],
-].map(([id, nama, akun, smk]) => ({ id, nama, akun, smk: !!smk }))
+  ['a', 'Penerimaan murid baru', '5-2300', 'Pengelolaan'],
+  ['b', 'Pengembangan perpustakaan', '1-2400', 'Sarana dan Prasarana'],
+  ['c', 'Pembelajaran dan ekstrakurikuler', '5-2100', 'Proses'],
+  ['d', 'Asesmen dan evaluasi pembelajaran', '5-2200', 'Penilaian Pendidikan'],
+  ['e', 'Administrasi kegiatan sekolah', '5-2600', 'Pengelolaan'],
+  ['f', 'Pengembangan profesi guru dan tenaga kependidikan', '5-2400', 'Pendidik dan Tenaga Kependidikan'],
+  ['g', 'Langganan daya dan jasa', '5-2700', 'Pembiayaan'],
+  ['h', 'Pemeliharaan sarana dan prasarana', '5-2800', 'Sarana dan Prasarana'],
+  ['i', 'Penyediaan alat multimedia pembelajaran', '1-2300', 'Sarana dan Prasarana'],
+  ['j', 'Peningkatan kompetensi keahlian (khusus SMK/SMALB)', '5-2100', 'Kompetensi Lulusan', 1],
+  ['k', 'Keterserapan lulusan (khusus SMK/SMALB)', '5-2100', 'Kompetensi Lulusan', 1],
+  ['l', 'Pembayaran honor', '5-1100', 'Pendidik dan Tenaga Kependidikan'],
+].map(([id, nama, akun, snp, smk]) => ({ id, nama, akun, snp, smk: !!smk }))
+export const snpKomp = (id) => (KOMP.find((k) => k.id === id) || {}).snp || ''
 
 // Program belanja dana pendidikan / yayasan.
 export const PROG = [

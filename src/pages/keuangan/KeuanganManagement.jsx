@@ -15,7 +15,7 @@ import {
 import {
   SUMBER, grupDana, siklusDana, opsiPeriode, namaPeriode,
   STATUS_ANGGARAN, STATUS_ANGGARAN_BADGE, alokasiBos, totalPendapatan, totalBelanja, pagu,
-  num, jmlItem, cekKepatuhan, cekLarangan, grupAnggaran, akunKomp, namaAkun, namaKomp, KOMP,
+  num, jmlItem, cekKepatuhan, cekLarangan, grupAnggaran, akunKomp, namaAkun, namaKomp, snpKomp, KOMP,
   AKUN, AKUN_BELANJA, AKUN_PENDAPATAN, BULAN_PENDEK,
 } from '../../lib/keuanganAnggaran'
 import {
@@ -493,7 +493,7 @@ function AnggaranDetail({ unit, unitLabel, sumber, periode, siklus, canDecide, m
             {kelompok.filter((g) => g.items.length).map(({ k, items }) => (
               <div key={k.id}>
                 <div className="mb-1 flex items-center justify-between border-b border-[var(--color-border)] pb-1">
-                  <p className="text-[13px] font-semibold text-[var(--color-ink)]">{bos ? `${k.id}. ` : `${k.id} · `}{k.nama}</p>
+                  <p className="text-[13px] font-semibold text-[var(--color-ink)]">{bos ? `${k.id}. ` : `${k.id} · `}{k.nama}{bos && k.snp ? <span className="ml-2 text-[11px] font-normal text-[var(--color-ink-soft)]">· SNP {k.snp}</span> : null}</p>
                   <p className="text-[13px] font-semibold text-[var(--color-navy)]">{formatRupiah(items.reduce((s, i) => s + jmlItem(i), 0))}</p>
                 </div>
                 <Table columns={['Uraian', 'Volume', 'Harga', 'Jumlah', bisaUbah ? '' : null].filter((c) => c !== null)}>
@@ -597,6 +597,7 @@ function BelanjaModal({ open, anggaran, sumber, editing, onClose, onSaved }) {
             {AKUN_BELANJA.map((ak) => <option key={ak.kode} value={ak.kode}>{ak.kode} {ak.nama}</option>)}
           </Select>
         </div>
+        {bos && snpKomp(f.komp) && <p className="rounded-md bg-[var(--color-navy-50)] px-3 py-1.5 text-xs text-[var(--color-ink)]">SNP terkait: <b>Standar {snpKomp(f.komp)}</b></p>}
         <Input label="Uraian" value={f.uraian || ''} onChange={(e) => set('uraian', e.target.value)} placeholder="mis. Buku teks utama kurikulum" />
         {peringatan && <p className="rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-xs text-[var(--color-danger)]">⚠ Perhatikan larangan BOS: {peringatan} (Pasal 66 ayat 1).</p>}
         <div className="grid grid-cols-3 gap-3">
@@ -1250,10 +1251,10 @@ function PemantauanBosDetail({ row, onClose }) {
           <>
             <SectionCard title="Rencana vs Realisasi per Komponen">
               {perKomp.length === 0 ? <EmptyState icon={FileBarChart} title="Belum ada rincian" /> : (
-                <Table columns={['Komp', 'Komponen', 'Rencana', 'Realisasi', '% Serap']}>
+                <Table columns={['Komp', 'Komponen', 'SNP', 'Rencana', 'Realisasi', '% Serap']}>
                   {perKomp.map(({ k, rencana, realisasi }) => (
                     <Tr key={k.id}>
-                      <Td>{k.id}</Td><Td>{k.nama}</Td>
+                      <Td>{k.id}</Td><Td>{k.nama}</Td><Td className="text-xs text-[var(--color-ink-soft)]">{k.snp || '—'}</Td>
                       <Td>{formatRupiah(rencana)}</Td>
                       <Td>{formatRupiah(realisasi)}</Td>
                       <Td>{rencana ? Math.round((realisasi / rencana) * 100) : 0}%</Td>
