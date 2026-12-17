@@ -1,19 +1,25 @@
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import {
   Wallet, Plus, Pencil, Trash2, ShieldAlert, ClipboardList, Send, CheckCircle2, RotateCcw,
-  ArrowDownCircle, ArrowUpCircle, FileBarChart, Truck, Banknote,
+  ArrowDownCircle, ArrowUpCircle, FileBarChart, Banknote,
 } from 'lucide-react'
 import { useParams, Navigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabaseClient'
 import { useAuth } from '../../context/AuthContext'
-import { PageHeader, SectionCard, Card, Button, Badge, Table, Tr, Td, Modal, Input, Select, Textarea, EmptyState, FullPageSpinner, StatCard } from '../../components/ui'
+import { PageHeader, SectionCard, Button, Badge, Table, Tr, Td, Modal, Input, Select, EmptyState, FullPageSpinner, StatCard } from '../../components/ui'
 import { formatRupiah, formatDate } from '../../lib/format'
 import {
-  RKAS_STATUS_LABEL, RKAS_STATUS_BADGE, SUMBER_DANA_OPTIONS, BIDANG_BELANJA_OPTIONS,
+  SUMBER_DANA_OPTIONS,
   KATEGORI_KAS_OPTIONS, JENIS_KAS_LABEL, JENIS_KAS_BADGE, SUMBER_KAS_LABEL,
   isTransaksiOtomatis, hitungSaldoBerjalan,
   KEUANGAN_AREAS, KEUANGAN_DEFAULT,
 } from '../../lib/keuangan'
+import {
+  SUMBER, grupDana, siklusDana, opsiPeriode, namaPeriode,
+  STATUS_ANGGARAN, STATUS_ANGGARAN_BADGE, alokasiBos, totalPendapatan, totalBelanja, pagu,
+  num, jmlItem, cekKepatuhan, cekLarangan, grupAnggaran, akunKomp, namaAkun,
+  AKUN_BELANJA, AKUN_PENDAPATAN, BULAN_PENDEK,
+} from '../../lib/keuanganAnggaran'
 import { useAutoRefresh } from '../../lib/useAutoRefresh'
 
 // Unit yang dikelola pengguna (school manager) + pemilihan unit aktif.
@@ -76,7 +82,7 @@ export default function KeuanganManagement() {
       <PageHeader title={`Manajemen Keuangan — ${active.label}`} description="RKAS (Anggaran), Buku Kas, & Laporan — terintegrasi dengan DKA Sarpras, SPP, dan Penggajian." />
 
       {active.kind === 'live-dashboard' && <DashboardTab canSeeAllUnits={canSeeAllUnits} mySchools={mySchools} />}
-      {active.kind === 'live-rkas' && <RkasTab canSeeAllUnits={canSeeAllUnits} canDecide={canDecide} mySchools={mySchools} />}
+      {active.kind === 'live-rkas' && <AnggaranTab canSeeAllUnits={canSeeAllUnits} canDecide={canDecide} mySchools={mySchools} />}
       {active.kind === 'live-buku-kas' && <BukuKasTab canSeeAllUnits={canSeeAllUnits} canDecide={canDecide} mySchools={mySchools} />}
       {active.kind === 'live-laporan' && <LaporanTab canSeeAllUnits={canSeeAllUnits} mySchools={mySchools} />}
     </div>
@@ -212,98 +218,111 @@ function DashboardDetail({ schoolId, tahun }) {
 }
 
 // =========================================================================
-// TAB: RKAS / ANGGARAN
-// Alur: satuan pendidikan MENYUSUN & MENGAJUKAN → Yayasan/Bendahara
-// MEMUTUSKAN (mengesahkan/mengembalikan). Item belanja bisa ditarik
-// otomatis dari DKA Sarpras yang sudah disahkan (integrasi A17).
+// TAB: ANGGARAN (dua siklus)
+//  - BOS/BOSK/BOSA  -> per TAHUN ANGGARAN (Jan–Des)
+//  - Dana Pendidikan / terikat lain (PEND/TRK) -> per TAHUN AJARAN (Jul–Jun)
+// Alur: unit MENYUSUN draf → ajukan → Yayasan/Bendahara MENELAAH →
+// Pengurus Yayasan MENGESAHKAN. Revisi berversi. Kepatuhan BOS (Pasal 42)
+// ditegakkan di RPC server & ditampilkan di layar.
 // =========================================================================
-function RkasTab({ canSeeAllUnits, canDecide, mySchools }) {
-  const { schools, schoolId, setSchoolId } = useUnitFilter(canSeeAllUnits, mySchools)
-  const nowY = new Date().getFullYear()
-  const [tahun, setTahun] = useState(nowY)
-  const years = [nowY - 1, nowY, nowY + 1, nowY + 2]
-  const managesUnit = useMemo(() => mySchools.some((s) => s.id === schoolId), [mySchools, schoolId])
+const unitToSchoolId = (u) => (u === 'YYS' || u === '' ? null : u)
+
+function AnggaranTab({ canSeeAllUnits, canDecide, mySchools }) {
+  const { schools } = useUnitFilter(canSeeAllUnits, mySchools)
+  const [unit, setUnit] = useState(canSeeAllUnits ? '' : (mySchools[0]?.id || ''))
+  const [sumber, setSumber] = useState('BOS')
+  const siklus = siklusDana(sumber)
+  const periodeOpts = useMemo(() => opsiPeriode(sumber), [sumber])
+  const [periode, setPeriode] = useState(periodeOpts[1])
+
+  // Jaga agar periode selalu sesuai siklus sumber terpilih.
+  useEffect(() => { setPeriode(opsiPeriode(sumber)[1]) }, [sumber])
+  // Yayasan tidak boleh BOS.
+  useEffect(() => { if (unit === 'YYS' && grupDana(sumber) === 'BOS') setSumber('PEND') }, [unit, sumber])
+
+  const unitOptions = useMemo(() => {
+    const base = (schools || []).map((s) => ({ id: s.id, label: `${s.jenjang} — ${s.nama}` }))
+    return canSeeAllUnits ? [...base, { id: 'YYS', label: 'Yayasan (pusat)' }] : base
+  }, [schools, canSeeAllUnits])
+  const managesUnit = useMemo(() => (unit === 'YYS' ? canDecide : mySchools.some((s) => s.id === unit)) || canDecide, [mySchools, unit, canDecide])
+  const unitLabel = unitOptions.find((u) => u.id === unit)?.label || 'Yayasan'
+  const sumberOpts = unit === 'YYS' ? ['PEND', 'TRK'] : ['BOS', 'BOSK', 'BOSA', 'PEND', 'TRK']
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center gap-2">
-        {canSeeAllUnits && (
-          <Select containerClassName="w-52" value={schoolId} onChange={(e) => setSchoolId(e.target.value)}>
-            <option value="">Semua Unit (rekap)</option>
-            {schools.map((s) => <option key={s.id} value={s.id}>{s.jenjang} — {s.nama}</option>)}
-          </Select>
-        )}
-        <Select containerClassName="w-36" value={tahun} onChange={(e) => setTahun(Number(e.target.value))}>
-          {years.map((y) => <option key={y} value={y}>Tahun {y}</option>)}
+      <div className="flex flex-wrap items-end gap-2">
+        <Select label="Unit" containerClassName="w-56" value={unit} onChange={(e) => setUnit(e.target.value)}>
+          {canSeeAllUnits && <option value="">— Pilih unit / rekap —</option>}
+          {unitOptions.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
+        </Select>
+        <Select label="Sumber dana" containerClassName="w-48" value={sumber} onChange={(e) => setSumber(e.target.value)}>
+          {sumberOpts.map((s) => <option key={s} value={s}>{SUMBER[s].nama}</option>)}
+        </Select>
+        <Select label={siklus === 'TA' ? 'Tahun anggaran' : 'Tahun ajaran'} containerClassName="w-44" value={periode} onChange={(e) => setPeriode(e.target.value)}>
+          {periodeOpts.map((p) => <option key={p} value={p}>{p}</option>)}
         </Select>
       </div>
 
-      {canSeeAllUnits && !schoolId ? (
-        <RkasRekap tahun={tahun} onOpen={(sid) => setSchoolId(sid)} />
-      ) : schoolId ? (
-        <RkasDetail schoolId={schoolId} tahun={tahun} canDecide={canDecide} managesUnit={managesUnit} />
+      {canSeeAllUnits && !unit ? (
+        <AnggaranRekap sumber={sumber} periode={periode} onOpen={(sid) => setUnit(sid)} />
       ) : (
-        <p className="text-sm text-[var(--color-ink-soft)]">Pilih unit lebih dulu.</p>
+        <AnggaranDetail key={`${unit}-${sumber}-${periode}`} unit={unit} unitLabel={unitLabel} sumber={sumber} periode={periode} siklus={siklus} canDecide={canDecide} managesUnit={managesUnit} />
       )}
     </div>
   )
 }
 
-function RkasRekap({ tahun, onOpen }) {
-  const [rows, setRows] = useState([])
-  const [totals, setTotals] = useState({})
-  const [loading, setLoading] = useState(true)
-
+function AnggaranRekap({ sumber, periode, onOpen }) {
+  const [rows, setRows] = useState(null)
   useEffect(() => {
     let alive = true
-    setLoading(true)
     ;(async () => {
-      const { data: anggaran } = await supabase
-        .from('rkas_anggaran')
-        .select('*, schools!school_id(nama, jenjang), diajukan_nama:rkas_anggaran_diajukan_nama')
-        .eq('tahun', tahun)
-        .order('created_at', { ascending: false })
-      const ids = (anggaran || []).map((a) => a.id)
-      let t = {}
-      if (ids.length) {
-        const { data: items } = await supabase.from('rkas_belanja_item').select('anggaran_id, jumlah_rencana').in('anggaran_id', ids)
-        for (const it of (items || [])) t[it.anggaran_id] = (t[it.anggaran_id] || 0) + Number(it.jumlah_rencana || 0)
-      }
+      const { data } = await supabase
+        .from('keu_anggaran')
+        .select('*, schools!school_id(nama, jenjang), keu_anggaran_belanja(vol, harga), keu_anggaran_pendapatan(vol, harga)')
+        .eq('sumber', sumber).eq('periode', periode).neq('status', 'diganti')
+        .order('versi', { ascending: false })
       if (!alive) return
-      setRows(anggaran || [])
-      setTotals(t)
-      setLoading(false)
+      // satu baris aktif per unit (versi tertinggi non-diganti)
+      const seen = new Set(); const out = []
+      for (const a of (data || [])) { const key = a.school_id || 'YYS'; if (seen.has(key)) continue; seen.add(key); out.push(a) }
+      setRows(out)
     })()
     return () => { alive = false }
-  }, [tahun])
+  }, [sumber, periode])
 
-  if (loading) return <FullPageSpinner />
-
-  const grandTotal = Object.values(totals).reduce((a, b) => a + b, 0)
+  if (rows === null) return <FullPageSpinner />
+  const paguRow = (a) => (grupDana(sumber) === 'BOS' ? alokasiBos(a) : totalPendapatan(a.keu_anggaran_pendapatan)) + num(a.silpa)
+  const belanjaRow = (a) => totalBelanja(a.keu_anggaran_belanja)
+  const grand = rows.reduce((s, a) => s + belanjaRow(a), 0)
   const disahkan = rows.filter((r) => r.status === 'disahkan').length
 
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <StatCard label="Unit Mengajukan" value={rows.length} />
+        <StatCard label="Unit Menyusun" value={rows.length} />
         <StatCard label="Sudah Disahkan" value={disahkan} accent="gold" />
-        <StatCard label="Total Rencana Belanja" value={formatRupiah(grandTotal)} />
+        <StatCard label="Total Rencana Belanja" value={formatRupiah(grand)} />
       </div>
-      <SectionCard title={`Rekap RKAS — Tahun ${tahun}`} description="Ringkasan usulan anggaran seluruh satuan pendidikan. Klik untuk membuka & memutuskan.">
+      <SectionCard title={`Rekap Anggaran — ${SUMBER[sumber].nama} · ${namaPeriode(periode)}`} description="Ringkasan anggaran seluruh unit untuk sumber dana & periode ini. Klik untuk membuka.">
         {rows.length === 0 ? (
-          <EmptyState icon={ClipboardList} title="Belum ada usulan" description="Belum ada satuan pendidikan yang menyusun RKAS untuk tahun ini." />
+          <EmptyState icon={ClipboardList} title="Belum ada anggaran" description="Belum ada unit yang menyusun anggaran untuk pilihan ini." />
         ) : (
-          <Table columns={['Unit', 'Judul', 'Diajukan Oleh', 'Status', 'Total Rencana Belanja', '']}>
-            {rows.map((r) => (
-              <Tr key={r.id}>
-                <Td>{r.schools?.jenjang} — {r.schools?.nama}</Td>
-                <Td>{r.judul || '—'}</Td>
-                <Td className="text-xs">{r.diajukan_nama || '—'}</Td>
-                <Td><Badge color={RKAS_STATUS_BADGE[r.status]}>{RKAS_STATUS_LABEL[r.status]}</Badge></Td>
-                <Td>{formatRupiah(totals[r.id] || 0)}</Td>
-                <Td><button onClick={() => onOpen(r.school_id)} className="text-sm font-medium text-[var(--color-navy)] hover:underline">Buka →</button></Td>
-              </Tr>
-            ))}
+          <Table columns={['Unit', 'Versi', 'Status', 'Pagu', 'Rencana Belanja', 'Sisa', '']}>
+            {rows.map((a) => {
+              const pg = paguRow(a); const bl = belanjaRow(a)
+              return (
+                <Tr key={a.id}>
+                  <Td>{a.schools ? `${a.schools.jenjang} — ${a.schools.nama}` : 'Yayasan (pusat)'}</Td>
+                  <Td>v{a.versi}</Td>
+                  <Td><Badge color={STATUS_ANGGARAN_BADGE[a.status]}>{STATUS_ANGGARAN[a.status]}</Badge></Td>
+                  <Td>{formatRupiah(pg)}</Td>
+                  <Td>{formatRupiah(bl)}</Td>
+                  <Td className={pg - bl < 0 ? 'text-[var(--color-danger)]' : ''}>{formatRupiah(pg - bl)}</Td>
+                  <Td><button onClick={() => onOpen(a.school_id || 'YYS')} className="text-sm font-medium text-[var(--color-navy)] hover:underline">Buka →</button></Td>
+                </Tr>
+              )
+            })}
           </Table>
         )}
       </SectionCard>
@@ -311,325 +330,331 @@ function RkasRekap({ tahun, onOpen }) {
   )
 }
 
-function RkasDetail({ schoolId, tahun, canDecide, managesUnit }) {
-  const [anggaran, setAnggaran] = useState(null)
-  const [pendapatan, setPendapatan] = useState([])
+function AnggaranDetail({ unit, unitLabel, sumber, periode, siklus, canDecide, managesUnit }) {
+  const schoolId = unitToSchoolId(unit)
+  const [a, setA] = useState(null)
   const [belanja, setBelanja] = useState([])
+  const [pendapatan, setPendapatan] = useState([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [subtab, setSubtab] = useState('belanja')
-  const [pendapatanOpen, setPendapatanOpen] = useState(false)
-  const [editingPendapatan, setEditingPendapatan] = useState(null)
   const [belanjaOpen, setBelanjaOpen] = useState(false)
-  const [editingBelanja, setEditingBelanja] = useState(null)
+  const [editBelanja, setEditBelanja] = useState(null)
+  const [pendapatanOpen, setPendapatanOpen] = useState(false)
+  const [editPendapatan, setEditPendapatan] = useState(null)
+  const bos = grupDana(sumber) === 'BOS'
 
   const load = useCallback(async () => {
-    setLoading(true)
-    setError('')
-    const { data: a } = await supabase.from('rkas_anggaran').select('*, diajukan_nama:rkas_anggaran_diajukan_nama').eq('school_id', schoolId).eq('tahun', tahun).maybeSingle()
-    setAnggaran(a || null)
-    if (a) {
-      const [{ data: pi }, { data: bi }] = await Promise.all([
-        supabase.from('rkas_pendapatan_item').select('*').eq('anggaran_id', a.id).order('urutan'),
-        supabase.from('rkas_belanja_item').select('*').eq('anggaran_id', a.id).order('urutan'),
+    setLoading(true); setError('')
+    let q = supabase.from('keu_anggaran').select('*').eq('sumber', sumber).eq('periode', periode).neq('status', 'diganti')
+    q = schoolId === null ? q.is('school_id', null) : q.eq('school_id', schoolId)
+    const { data: head } = await q.order('versi', { ascending: false }).limit(1).maybeSingle()
+    setA(head || null)
+    if (head) {
+      const [{ data: bi }, { data: pi }] = await Promise.all([
+        supabase.from('keu_anggaran_belanja').select('*').eq('anggaran_id', head.id).order('komp').order('urutan'),
+        supabase.from('keu_anggaran_pendapatan').select('*').eq('anggaran_id', head.id).order('urutan'),
       ])
-      setPendapatan(pi || [])
-      setBelanja(bi || [])
-    } else { setPendapatan([]); setBelanja([]) }
+      setBelanja(bi || []); setPendapatan(pi || [])
+    } else { setBelanja([]); setPendapatan([]) }
     setLoading(false)
-  }, [schoolId, tahun])
-
+  }, [schoolId, sumber, periode])
   useEffect(() => { load() }, [load])
 
-  const status = anggaran?.status
-  const canEditItems = !!anggaran && (canDecide || (managesUnit && ['draft', 'dikembalikan'].includes(status)))
-  const canSubmit = !!anggaran && managesUnit && ['draft', 'dikembalikan'].includes(status)
-  const canPutuskan = !!anggaran && canDecide && status === 'diajukan'
-
-  const totalPendapatan = useMemo(() => pendapatan.reduce((a, r) => a + Number(r.jumlah_rencana || 0), 0), [pendapatan])
-  const totalBelanja = useMemo(() => belanja.reduce((a, r) => a + Number(r.jumlah_rencana || 0), 0), [belanja])
-
-  const createAnggaran = async () => {
+  const buatDraf = async () => {
     setBusy(true); setError('')
-    const { error: err } = await supabase.from('rkas_anggaran').insert({ school_id: schoolId, tahun, status: 'draft' })
-    setBusy(false)
-    if (err) { setError(err.message.includes('duplicate') ? 'RKAS tahun ini sudah ada.' : err.message); return }
-    load()
-  }
-
-  const setStatus = async (newStatus, catatan) => {
-    if (newStatus === 'diajukan' && pendapatan.length === 0 && belanja.length === 0) { setError('Tambahkan minimal satu rencana pendapatan/belanja sebelum mengajukan.'); return }
-    setBusy(true); setError('')
-    const patch = { status: newStatus }
-    if (catatan !== undefined) patch.catatan_yayasan = catatan
-    const { error: err } = await supabase.from('rkas_anggaran').update(patch).eq('id', anggaran.id)
+    let taId = null
+    if (siklus === 'TP') { const { data: ta } = await supabase.from('tahun_ajaran').select('id').eq('nama', periode).maybeSingle(); taId = ta?.id || null }
+    const { error: err } = await supabase.from('keu_anggaran').insert({ school_id: schoolId, sumber, siklus, periode, tahun_ajaran_id: taId, status: 'draf' })
     setBusy(false)
     if (err) { setError(err.message); return }
     load()
   }
 
-  const handleAjukan = () => setStatus('diajukan')
-  const handleSahkan = () => { if (confirm('Sahkan RKAS ini? Setelah disahkan, unit tidak dapat mengubahnya.')) setStatus('disahkan') }
-  const handleKembalikan = () => {
-    const c = prompt('Catatan perbaikan untuk unit (alasan dikembalikan):')
-    if (c === null) return
-    setStatus('dikembalikan', c.trim() || 'Perlu perbaikan.')
-  }
-
-  const tarikDariDka = async () => {
+  const simpanHeader = async (patch) => {
     setBusy(true); setError('')
-    const { data, error: err } = await supabase.rpc('rkas_tarik_dari_dka', { p_anggaran_id: anggaran.id })
+    const { error: err } = await supabase.from('keu_anggaran').update(patch).eq('id', a.id)
     setBusy(false)
     if (err) { setError(err.message); return }
-    alert(data > 0 ? `${data} item berhasil ditarik dari DKA disahkan.` : 'Tidak ada item DKA baru yang bisa ditarik (semua sudah ditarik, atau DKA belum disahkan).')
     load()
   }
 
-  const deletePendapatan = async (item) => {
-    if (!confirm(`Hapus rencana pendapatan "${item.uraian}"?`)) return
-    const { error: err } = await supabase.from('rkas_pendapatan_item').delete().eq('id', item.id)
-    if (err) { alert('Gagal: ' + err.message); return }
+  const aksi = async (rpc, args, perluAlasan) => {
+    let ket = null
+    if (perluAlasan) { ket = window.prompt(perluAlasan); if (ket === null) return; if (!ket.trim()) { setError('Alasan wajib diisi.'); return } }
+    setBusy(true); setError('')
+    const { error: err } = await supabase.rpc(rpc, { p_id: a.id, ...(ket !== null ? { p_ket: ket } : args || {}) })
+    setBusy(false)
+    if (err) { setError(err.message.replace(/^.*0001: /, '')); return }
     load()
   }
-  const deleteBelanja = async (item) => {
-    if (!confirm(`Hapus rencana belanja "${item.uraian}"?`)) return
-    const { error: err } = await supabase.from('rkas_belanja_item').delete().eq('id', item.id)
-    if (err) { alert('Gagal: ' + err.message); return }
-    load()
-  }
+
+  const hapusBelanja = async (row) => { if (!window.confirm('Hapus rincian ini?')) return; await supabase.from('keu_anggaran_belanja').delete().eq('id', row.id); load() }
+  const hapusPendapatan = async (row) => { if (!window.confirm('Hapus rincian pendapatan ini?')) return; await supabase.from('keu_anggaran_pendapatan').delete().eq('id', row.id); load() }
 
   if (loading) return <FullPageSpinner />
 
-  if (!anggaran) {
+  if (!a) {
     return (
-      <SectionCard title={`RKAS Tahun ${tahun}`}>
-        <EmptyState
-          icon={ClipboardList}
-          title="Belum ada usulan RKAS"
-          description={managesUnit ? 'Susun Rencana Kerja & Anggaran Sekolah untuk diajukan ke Yayasan.' : 'Unit ini belum menyusun RKAS untuk tahun tersebut.'}
-        />
-        {managesUnit && (
-          <div className="mt-3 flex justify-center">
-            <Button onClick={createAnggaran} disabled={busy}><Plus className="h-4 w-4" /> Buat Usulan RKAS {tahun}</Button>
-          </div>
-        )}
-        {error && <p className="mt-3 rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-sm text-[var(--color-danger)]">{error}</p>}
+      <SectionCard title={`${unitLabel} · ${SUMBER[sumber].nama}`} description={namaPeriode(periode)}>
+        <EmptyState icon={ClipboardList} title="Belum ada anggaran" description={`Belum ada anggaran ${SUMBER[sumber].nama} untuk ${namaPeriode(periode)} di unit ini.`}
+          action={managesUnit ? <Button onClick={buatDraf} disabled={busy}><Plus className="h-4 w-4" /> Buat Draf Anggaran</Button> : null} />
+        {error && <p className="mt-2 text-sm text-[var(--color-danger)]">{error}</p>}
       </SectionCard>
     )
   }
 
+  const draf = a.status === 'draf'
+  const bisaUbah = draf && managesUnit
+  const pg = pagu(a, pendapatan); const bl = totalBelanja(belanja); const sisa = pg - bl
+  const hasil = cekKepatuhan(a, belanja, pendapatan)
+  const keras = hasil.filter((h) => !h.ok && h.keras)
+
+  // kelompok belanja per komponen/program
+  const kelompok = grupAnggaran(sumber).map((k) => ({ k, items: belanja.filter((i) => i.komp === k.id) })).filter((g) => g.items.length || bisaUbah)
+
   return (
-    <div className="flex flex-col gap-4">
-      <Card>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-base font-semibold text-[var(--color-ink)]">RKAS — Tahun {tahun}</h3>
-              <Badge color={RKAS_STATUS_BADGE[status]}>{RKAS_STATUS_LABEL[status]}</Badge>
-            </div>
-            <p className="mt-1 text-xs text-[var(--color-ink-soft)]">{anggaran.diajukan_nama ? `Diajukan oleh ${anggaran.diajukan_nama}${anggaran.diajukan_at ? ` · ${new Date(anggaran.diajukan_at).toLocaleDateString('id-ID')}` : ''}.` : 'Belum diajukan.'}</p>
-            {status === 'disahkan' && <p className="mt-2 rounded-md bg-[var(--color-success-soft)] px-3 py-2 text-sm text-[var(--color-success)]">RKAS disahkan — menjadi acuan realisasi Buku Kas & Laporan.</p>}
-            {status === 'dikembalikan' && anggaran.catatan_yayasan && (
-              <p className="mt-2 rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-sm text-[var(--color-danger)]"><b>Catatan Yayasan:</b> {anggaran.catatan_yayasan}</p>
-            )}
+    <div className="flex flex-col gap-5">
+      {/* ringkasan + status + aksi */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className="font-[family-name:var(--font-display)] text-[20px] font-semibold text-[var(--color-navy)]">{unitLabel}</h2>
+            <Badge color={STATUS_ANGGARAN_BADGE[a.status]}>{STATUS_ANGGARAN[a.status]}</Badge>
+            <span className="text-xs text-[var(--color-ink-soft)]">versi {a.versi}</span>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {canSubmit && <Button onClick={handleAjukan} disabled={busy}><Send className="h-4 w-4" /> Ajukan ke Yayasan</Button>}
-            {canPutuskan && <Button onClick={handleSahkan} disabled={busy}><CheckCircle2 className="h-4 w-4" /> Sahkan</Button>}
-            {canPutuskan && <Button variant="outline" onClick={handleKembalikan} disabled={busy}><RotateCcw className="h-4 w-4" /> Kembalikan</Button>}
-          </div>
+          <p className="text-sm text-[var(--color-ink-soft)]">{SUMBER[sumber].nama} · {namaPeriode(periode)}</p>
         </div>
-        {error && <p className="mt-3 rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-sm text-[var(--color-danger)]">{error}</p>}
-      </Card>
+        <div className="flex flex-wrap items-center gap-2">
+          {draf && managesUnit && <Button onClick={() => aksi('keu_anggaran_ajukan')} disabled={busy}><Send className="h-4 w-4" /> Ajukan</Button>}
+          {a.status === 'diajukan' && canDecide && <>
+            <Button variant="outline" onClick={() => aksi('keu_anggaran_kembalikan', null, 'Alasan dikembalikan ke draf:')} disabled={busy}><RotateCcw className="h-4 w-4" /> Kembalikan</Button>
+            <Button onClick={() => aksi('keu_anggaran_telaah')} disabled={busy}><CheckCircle2 className="h-4 w-4" /> Telaah & Teruskan</Button>
+          </>}
+          {a.status === 'ditelaah' && canDecide && <>
+            <Button variant="outline" onClick={() => aksi('keu_anggaran_kembalikan', null, 'Alasan dikembalikan ke draf:')} disabled={busy}><RotateCcw className="h-4 w-4" /> Kembalikan</Button>
+            <Button onClick={() => aksi('keu_anggaran_sahkan')} disabled={busy}><CheckCircle2 className="h-4 w-4" /> Sahkan</Button>
+          </>}
+          {a.status === 'disahkan' && managesUnit && <Button variant="outline" onClick={() => aksi('keu_anggaran_revisi', null, 'Alasan revisi anggaran:')} disabled={busy}><RotateCcw className="h-4 w-4" /> Buat Revisi</Button>}
+        </div>
+      </div>
+      {error && <p className="rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-sm text-[var(--color-danger)]">{error}</p>}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <StatCard label="Item Pendapatan" value={pendapatan.length} />
-        <StatCard label="Item Belanja" value={belanja.length} />
-        <StatCard label="Total Rencana Pendapatan" value={formatRupiah(totalPendapatan)} accent="gold" />
-        <StatCard label="Total Rencana Belanja" value={formatRupiah(totalBelanja)} accent="gold" />
+        <StatCard label="Pagu" value={formatRupiah(pg)} />
+        <StatCard label="Rencana Belanja" value={formatRupiah(bl)} accent="gold" />
+        <StatCard label="Sisa Belum Dianggarkan" value={formatRupiah(sisa)} accent={sisa < 0 ? 'danger' : undefined} />
+        <StatCard label="Kepatuhan" value={keras.length ? `${keras.length} perlu diperbaiki` : 'Memenuhi'} accent={keras.length ? 'danger' : 'success'} />
       </div>
 
-      <div className="flex gap-1 border-b border-[var(--color-border)]">
-        {[['belanja', `Rencana Belanja (${belanja.length})`], ['pendapatan', `Rencana Pendapatan (${pendapatan.length})`]].map(([k, lbl]) => (
-          <button key={k} onClick={() => setSubtab(k)} className={`border-b-2 px-3 py-2 text-sm font-medium transition-colors ${subtab === k ? 'border-[var(--color-navy)] text-[var(--color-navy)]' : 'border-transparent text-[var(--color-ink-soft)] hover:text-[var(--color-ink)]'}`}>{lbl}</button>
-        ))}
-      </div>
+      {/* parameter pagu */}
+      <SectionCard title="Pagu & Parameter" description={bos ? 'Alokasi BOS = jumlah murid × satuan biaya (BOS Reguler) atau alokasi manual (Kinerja/Afirmasi).' : 'Pagu dihitung dari rincian pendapatan di bawah + SiLPA.'}>
+        <div className="flex flex-wrap items-end gap-3">
+          {sumber === 'BOS' && <>
+            <Input label="Jumlah murid" type="number" containerClassName="w-36" defaultValue={a.siswa} disabled={!bisaUbah} onBlur={(e) => bisaUbah && Number(e.target.value) !== a.siswa && simpanHeader({ siswa: Number(e.target.value) || 0 })} />
+            <Input label="Satuan biaya / murid" type="number" containerClassName="w-44" defaultValue={a.satuan} disabled={!bisaUbah} onBlur={(e) => bisaUbah && Number(e.target.value) !== Number(a.satuan) && simpanHeader({ satuan: Number(e.target.value) || 0 })} />
+          </>}
+          {(sumber === 'BOSK' || sumber === 'BOSA') && <Input label="Alokasi (Rp)" type="number" containerClassName="w-52" defaultValue={a.pagu_manual} disabled={!bisaUbah} onBlur={(e) => bisaUbah && Number(e.target.value) !== Number(a.pagu_manual) && simpanHeader({ pagu_manual: Number(e.target.value) || 0 })} />}
+          <Input label="SiLPA (sisa dana lalu)" type="number" containerClassName="w-44" defaultValue={a.silpa} disabled={!bisaUbah} onBlur={(e) => bisaUbah && Number(e.target.value) !== Number(a.silpa) && simpanHeader({ silpa: Number(e.target.value) || 0 })} />
+          {bos && <div className="text-sm text-[var(--color-ink-soft)]">Alokasi: <b className="text-[var(--color-ink)]">{formatRupiah(alokasiBos(a))}</b></div>}
+        </div>
+      </SectionCard>
 
-      {subtab === 'belanja' && (
-        <SectionCard
-          title="Rencana Belanja"
-          description="Item bertanda 'Dari DKA' ditarik otomatis dari DKA Sarpras yang sudah disahkan."
-          actions={canEditItems ? (
-            <div className="flex gap-2">
-              <Button size="sm" variant="outline" onClick={tarikDariDka} disabled={busy}><Truck className="h-4 w-4" /> Tarik dari DKA Disahkan</Button>
-              <Button size="sm" onClick={() => { setEditingBelanja(null); setBelanjaOpen(true) }}><Plus className="h-4 w-4" /> Tambah Item</Button>
-            </div>
-          ) : null}
-        >
-          {belanja.length === 0 ? (
-            <EmptyState icon={ClipboardList} title="Belum ada rencana belanja" description="Tambahkan manual, atau tarik dari DKA Sarpras yang sudah disahkan." />
-          ) : (
-            <div className="overflow-x-auto">
-              <Table columns={['Bidang', 'Uraian', 'Sumber Dana', 'Jumlah Rencana', canEditItems ? '' : null].filter((c) => c !== null)}>
-                {belanja.map((r) => (
-                  <Tr key={r.id}>
-                    <Td className="text-xs">{r.bidang}</Td>
-                    <Td>
-                      <span className="font-medium">{r.uraian}</span>
-                      {r.dka_usulan_item_id && <span className="ml-2"><Badge color="navy">Dari DKA</Badge></span>}
-                      {r.keterangan && <span className="block text-[11px] text-[var(--color-ink-soft)]">{r.keterangan}</span>}
-                    </Td>
-                    <Td className="text-xs">{r.sumber_dana}</Td>
-                    <Td className="font-medium">{formatRupiah(r.jumlah_rencana)}</Td>
-                    {canEditItems && (
-                      <Td>
-                        <div className="flex justify-end gap-1.5">
-                          <button onClick={() => { setEditingBelanja(r); setBelanjaOpen(true) }} className="text-[var(--color-ink-soft)] hover:text-[var(--color-navy)]" aria-label="Ubah"><Pencil className="h-4 w-4" /></button>
-                          <button onClick={() => deleteBelanja(r)} className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]" aria-label="Hapus"><Trash2 className="h-4 w-4" /></button>
-                        </div>
-                      </Td>
-                    )}
-                  </Tr>
-                ))}
-              </Table>
-            </div>
+      {/* pendapatan (PEND/TRK) */}
+      {!bos && (
+        <SectionCard title="Rincian Pendapatan" description="Perkiraan penerimaan sumber dana ini selama periode." actions={bisaUbah ? <Button size="sm" variant="outline" onClick={() => { setEditPendapatan(null); setPendapatanOpen(true) }}><Plus className="h-4 w-4" /> Tambah</Button> : null}>
+          {pendapatan.length === 0 ? <EmptyState icon={ArrowDownCircle} title="Belum ada pendapatan" /> : (
+            <Table columns={['Akun', 'Uraian', 'Volume', 'Harga', 'Jumlah', bisaUbah ? '' : null].filter((c) => c !== null)}>
+              {pendapatan.map((i) => (
+                <Tr key={i.id}>
+                  <Td className="text-xs">{i.akun ? `${i.akun} ${namaAkun(i.akun)}` : '—'}</Td>
+                  <Td>{i.uraian}</Td>
+                  <Td>{num(i.vol)} {i.satuan || ''}</Td>
+                  <Td>{formatRupiah(i.harga)}</Td>
+                  <Td className="font-medium">{formatRupiah(jmlItem(i))}</Td>
+                  {bisaUbah && <Td><div className="flex justify-end gap-1.5">
+                    <button onClick={() => { setEditPendapatan(i); setPendapatanOpen(true) }} className="text-[var(--color-ink-soft)] hover:text-[var(--color-navy)]"><Pencil className="h-4 w-4" /></button>
+                    <button onClick={() => hapusPendapatan(i)} className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]"><Trash2 className="h-4 w-4" /></button>
+                  </div></Td>}
+                </Tr>
+              ))}
+            </Table>
           )}
         </SectionCard>
       )}
 
-      {subtab === 'pendapatan' && (
-        <SectionCard
-          title="Rencana Pendapatan"
-          description="Perkiraan penerimaan per sumber dana untuk tahun anggaran ini."
-          actions={canEditItems ? <Button size="sm" onClick={() => { setEditingPendapatan(null); setPendapatanOpen(true) }}><Plus className="h-4 w-4" /> Tambah Item</Button> : null}
-        >
-          {pendapatan.length === 0 ? (
-            <EmptyState icon={ClipboardList} title="Belum ada rencana pendapatan" description="Tambahkan perkiraan penerimaan per sumber dana." />
-          ) : (
-            <div className="overflow-x-auto">
-              <Table columns={['Sumber Dana', 'Uraian', 'Jumlah Rencana', canEditItems ? '' : null].filter((c) => c !== null)}>
-                {pendapatan.map((r) => (
-                  <Tr key={r.id}>
-                    <Td className="text-xs">{r.sumber_dana}</Td>
-                    <Td>
-                      <span className="font-medium">{r.uraian}</span>
-                      {r.keterangan && <span className="block text-[11px] text-[var(--color-ink-soft)]">{r.keterangan}</span>}
-                    </Td>
-                    <Td className="font-medium">{formatRupiah(r.jumlah_rencana)}</Td>
-                    {canEditItems && (
-                      <Td>
-                        <div className="flex justify-end gap-1.5">
-                          <button onClick={() => { setEditingPendapatan(r); setPendapatanOpen(true) }} className="text-[var(--color-ink-soft)] hover:text-[var(--color-navy)]" aria-label="Ubah"><Pencil className="h-4 w-4" /></button>
-                          <button onClick={() => deletePendapatan(r)} className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]" aria-label="Hapus"><Trash2 className="h-4 w-4" /></button>
-                        </div>
-                      </Td>
-                    )}
-                  </Tr>
-                ))}
-              </Table>
+      {/* belanja per komponen/program */}
+      <SectionCard title={bos ? 'Rincian Belanja per Komponen BOS' : 'Rincian Belanja per Program'} description={bos ? 'Komponen a–l sesuai Pasal 42 ayat (1) Permendikdasmen 8/2026.' : 'Program belanja dana pendidikan / yayasan.'} actions={bisaUbah ? <Button size="sm" variant="outline" onClick={() => { setEditBelanja(null); setBelanjaOpen(true) }}><Plus className="h-4 w-4" /> Tambah</Button> : null}>
+        {belanja.length === 0 ? <EmptyState icon={ArrowUpCircle} title="Belum ada rincian belanja" /> : (
+          <div className="flex flex-col gap-4">
+            {kelompok.filter((g) => g.items.length).map(({ k, items }) => (
+              <div key={k.id}>
+                <div className="mb-1 flex items-center justify-between border-b border-[var(--color-border)] pb-1">
+                  <p className="text-[13px] font-semibold text-[var(--color-ink)]">{bos ? `${k.id}. ` : `${k.id} · `}{k.nama}</p>
+                  <p className="text-[13px] font-semibold text-[var(--color-navy)]">{formatRupiah(items.reduce((s, i) => s + jmlItem(i), 0))}</p>
+                </div>
+                <Table columns={['Uraian', 'Volume', 'Harga', 'Jumlah', bisaUbah ? '' : null].filter((c) => c !== null)}>
+                  {items.map((i) => (
+                    <Tr key={i.id}>
+                      <Td>{i.uraian}{i.buku && <Badge color="navy">buku</Badge>}{cekLarangan(`${i.uraian} ${i.kegiatan || ''}`) && <span title={cekLarangan(`${i.uraian} ${i.kegiatan || ''}`)} className="ml-1 text-[var(--color-danger)]">⚠</span>}<span className="block text-[11px] text-[var(--color-ink-soft)]">{i.akun ? namaAkun(i.akun) : ''}</span></Td>
+                      <Td>{num(i.vol)} {i.satuan || ''}</Td>
+                      <Td>{formatRupiah(i.harga)}</Td>
+                      <Td className="font-medium">{formatRupiah(jmlItem(i))}</Td>
+                      {bisaUbah && <Td><div className="flex justify-end gap-1.5">
+                        <button onClick={() => { setEditBelanja(i); setBelanjaOpen(true) }} className="text-[var(--color-ink-soft)] hover:text-[var(--color-navy)]"><Pencil className="h-4 w-4" /></button>
+                        <button onClick={() => hapusBelanja(i)} className="text-[var(--color-ink-soft)] hover:text-[var(--color-danger)]"><Trash2 className="h-4 w-4" /></button>
+                      </div></Td>}
+                    </Tr>
+                  ))}
+                </Table>
+              </div>
+            ))}
+          </div>
+        )}
+      </SectionCard>
+
+      {/* kepatuhan */}
+      <SectionCard title="Uji Kepatuhan" description="Ketentuan yang harus dipenuhi sebelum pengajuan & pengesahan.">
+        <div className="flex flex-col divide-y divide-[var(--color-border)]">
+          {hasil.map((h) => (
+            <div key={h.id} className="flex items-start justify-between gap-3 py-2">
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium text-[var(--color-ink)]">{h.ok ? '✓' : '✗'} {h.t}</p>
+                {h.dasar && <p className="text-[11px] text-[var(--color-ink-soft)]">{h.dasar}{typeof h.saran === 'number' && h.saran > 0 ? ` · perlu penyesuaian ${formatRupiah(Math.round(h.saran))}` : ''}</p>}
+              </div>
+              <Badge color={h.ok ? 'success' : 'danger'}>{typeof h.p === 'number' && h.batas ? `${h.p.toFixed(1)}%` : (h.ok ? 'OK' : 'Perbaiki')}</Badge>
             </div>
-          )}
+          ))}
+        </div>
+      </SectionCard>
+
+      {/* riwayat */}
+      {Array.isArray(a.log) && a.log.length > 0 && (
+        <SectionCard title="Riwayat">
+          <ul className="flex flex-col gap-1 text-[13px]">
+            {a.log.map((l, i) => <li key={i} className="text-[var(--color-ink-soft)]"><b className="text-[var(--color-ink)]">{l.aksi}</b>{l.ket ? ` — ${l.ket}` : ''} <span className="text-[11px]">{l.waktu ? formatDate(l.waktu) : ''}</span></li>)}
+          </ul>
         </SectionCard>
       )}
 
-      <RkasPendapatanModal open={pendapatanOpen} anggaranId={anggaran.id} editingItem={editingPendapatan} onClose={() => { setPendapatanOpen(false); setEditingPendapatan(null) }} onSaved={() => { setPendapatanOpen(false); setEditingPendapatan(null); load() }} />
-      <RkasBelanjaModal open={belanjaOpen} anggaranId={anggaran.id} editingItem={editingBelanja} onClose={() => { setBelanjaOpen(false); setEditingBelanja(null) }} onSaved={() => { setBelanjaOpen(false); setEditingBelanja(null); load() }} />
+      <BelanjaModal open={belanjaOpen} anggaran={a} sumber={sumber} editing={editBelanja} onClose={() => { setBelanjaOpen(false); setEditBelanja(null) }} onSaved={() => { setBelanjaOpen(false); setEditBelanja(null); load() }} />
+      <PendapatanModal open={pendapatanOpen} anggaranId={a.id} editing={editPendapatan} onClose={() => { setPendapatanOpen(false); setEditPendapatan(null) }} onSaved={() => { setPendapatanOpen(false); setEditPendapatan(null); load() }} />
     </div>
   )
 }
 
-function RkasPendapatanModal({ open, anggaranId, editingItem, onClose, onSaved }) {
+function BulanPicker({ value, onChange }) {
+  const set = new Set(value || [])
+  return (
+    <div className="flex flex-wrap gap-1">
+      {BULAN_PENDEK.map((b, idx) => {
+        const m = idx + 1; const on = set.has(m)
+        return <button type="button" key={m} onClick={() => { const n = new Set(set); if (on) { n.delete(m) } else { n.add(m) } onChange([...n].sort((x, y) => x - y)) }}
+          className={`rounded border px-2 py-1 text-[11px] ${on ? 'border-[var(--color-navy)] bg-[var(--color-navy)] text-white' : 'border-[var(--color-border)] text-[var(--color-ink-soft)]'}`}>{b}</button>
+      })}
+    </div>
+  )
+}
+
+function BelanjaModal({ open, anggaran, sumber, editing, onClose, onSaved }) {
+  const bos = grupDana(sumber) === 'BOS'
+  const opsiKomp = grupAnggaran(sumber)
   const [f, setF] = useState({})
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const isEdit = !!editingItem
-
   useEffect(() => {
-    if (open) { setF(editingItem || { sumber_dana: SUMBER_DANA_OPTIONS[0] }); setError('') }
-  }, [open, editingItem])
+    if (open) setF(editing ? { ...editing, bulan: editing.bulan || [] }
+      : { komp: opsiKomp[0].id, akun: opsiKomp[0].akun, uraian: '', vol: 1, satuan: '', harga: 0, bulan: [], buku: false, kegiatan: '' })
+    setError('')
+  }, [open, editing]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!open) return null
+  const set = (k, v) => setF((s) => ({ ...s, [k]: v }))
+  const pilihKomp = (id) => setF((s) => ({ ...s, komp: id, akun: akunKomp(sumber, id) }))
+  const peringatan = cekLarangan(`${f.uraian || ''} ${f.kegiatan || ''}`)
 
-  const set = (k, v) => setF((prev) => ({ ...prev, [k]: v }))
-
-  const handleSubmit = async (e) => {
-    e.preventDefault()
+  const simpan = async () => {
+    if (!f.uraian?.trim()) { setError('Uraian wajib diisi.'); return }
     setSaving(true); setError('')
-    const payload = { anggaran_id: anggaranId, sumber_dana: f.sumber_dana, uraian: f.uraian, jumlah_rencana: Number(f.jumlah_rencana || 0), keterangan: f.keterangan || null }
-    const { error: err } = isEdit
-      ? await supabase.from('rkas_pendapatan_item').update(payload).eq('id', editingItem.id)
-      : await supabase.from('rkas_pendapatan_item').insert(payload)
+    const payload = { anggaran_id: anggaran.id, komp: f.komp, akun: f.akun || null, uraian: f.uraian.trim(), kegiatan: f.kegiatan || null, vol: Number(f.vol) || 0, satuan: f.satuan || null, harga: Number(f.harga) || 0, bulan: f.bulan || [], buku: !!f.buku }
+    const { error: err } = editing ? await supabase.from('keu_anggaran_belanja').update(payload).eq('id', editing.id) : await supabase.from('keu_anggaran_belanja').insert(payload)
     setSaving(false)
     if (err) { setError(err.message); return }
     onSaved()
   }
 
   return (
-    <Modal open={open} onClose={onClose} title={isEdit ? 'Ubah Rencana Pendapatan' : 'Tambah Rencana Pendapatan'} width="max-w-lg">
-      <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-        <Select label="Sumber Dana" required value={f.sumber_dana || ''} onChange={(e) => set('sumber_dana', e.target.value)}>
-          {SUMBER_DANA_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
-        </Select>
-        <Input label="Uraian" required value={f.uraian || ''} onChange={(e) => set('uraian', e.target.value)} placeholder="Contoh: SPP Siswa Semester Ganjil" />
-        <Input label="Jumlah Rencana (Rp)" type="number" min="0" required value={f.jumlah_rencana ?? ''} onChange={(e) => set('jumlah_rencana', e.target.value)} />
-        <Textarea label="Keterangan (opsional)" rows={2} value={f.keterangan || ''} onChange={(e) => set('keterangan', e.target.value)} />
-        {error && <p className="rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-sm text-[var(--color-danger)]">{error}</p>}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" onClick={onClose}>Batal</Button>
-          <Button type="submit" disabled={saving}>{saving ? 'Menyimpan…' : 'Simpan'}</Button>
+    <Modal open={open} onClose={onClose} title={editing ? 'Ubah Rincian Belanja' : 'Tambah Rincian Belanja'} width="max-w-2xl">
+      <div className="flex flex-col gap-3">
+        <div className="grid grid-cols-2 gap-3">
+          <Select label={bos ? 'Komponen BOS' : 'Program'} value={f.komp} onChange={(e) => pilihKomp(e.target.value)}>
+            {opsiKomp.map((k) => <option key={k.id} value={k.id}>{bos ? `${k.id}. ` : `${k.id} · `}{k.nama}</option>)}
+          </Select>
+          <Select label="Akun (bagan akun)" value={f.akun || ''} onChange={(e) => set('akun', e.target.value)}>
+            <option value="">— pilih —</option>
+            {AKUN_BELANJA.map((ak) => <option key={ak.kode} value={ak.kode}>{ak.kode} {ak.nama}</option>)}
+          </Select>
         </div>
-      </form>
+        <Input label="Uraian" value={f.uraian || ''} onChange={(e) => set('uraian', e.target.value)} placeholder="mis. Buku teks utama kurikulum" />
+        {peringatan && <p className="rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-xs text-[var(--color-danger)]">⚠ Perhatikan larangan BOS: {peringatan} (Pasal 66 ayat 1).</p>}
+        <div className="grid grid-cols-3 gap-3">
+          <Input label="Volume" type="number" value={f.vol ?? ''} onChange={(e) => set('vol', e.target.value)} />
+          <Input label="Satuan" value={f.satuan || ''} onChange={(e) => set('satuan', e.target.value)} placeholder="paket/bulan/kali" />
+          <Input label="Harga satuan (Rp)" type="number" value={f.harga ?? ''} onChange={(e) => set('harga', e.target.value)} />
+        </div>
+        {bos && f.komp === 'b' && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!f.buku} onChange={(e) => set('buku', e.target.checked)} /> Termasuk penyediaan <b>buku</b> (dihitung pada batas minimal 10%)</label>}
+        <div>
+          <p className="mb-1 text-[13px] font-medium text-[var(--color-ink)]">Bulan rencana kas</p>
+          <BulanPicker value={f.bulan} onChange={(v) => set('bulan', v)} />
+        </div>
+        <p className="text-right text-sm text-[var(--color-ink-soft)]">Jumlah: <b className="text-[var(--color-ink)]">{formatRupiah((Number(f.vol) || 0) * (Number(f.harga) || 0))}</b></p>
+        {error && <p className="text-sm text-[var(--color-danger)]">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose}>Batal</Button>
+          <Button onClick={simpan} disabled={saving}>{saving ? 'Menyimpan…' : 'Simpan'}</Button>
+        </div>
+      </div>
     </Modal>
   )
 }
 
-function RkasBelanjaModal({ open, anggaranId, editingItem, onClose, onSaved }) {
+function PendapatanModal({ open, anggaranId, editing, onClose, onSaved }) {
   const [f, setF] = useState({})
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const isEdit = !!editingItem
-  const dariDka = !!editingItem?.dka_usulan_item_id
-
-  useEffect(() => {
-    if (open) { setF(editingItem || { bidang: BIDANG_BELANJA_OPTIONS[0], sumber_dana: SUMBER_DANA_OPTIONS[0] }); setError('') }
-  }, [open, editingItem])
-
-  const set = (k, v) => setF((prev) => ({ ...prev, [k]: v }))
-
-  const handleSubmit = async (e) => {
-    e.preventDefault()
+  useEffect(() => { if (open) setF(editing ? { ...editing, bulan: editing.bulan || [] } : { akun: '4-1100', uraian: '', vol: 1, satuan: '', harga: 0, bulan: [] }); setError('') }, [open, editing])
+  if (!open) return null
+  const set = (k, v) => setF((s) => ({ ...s, [k]: v }))
+  const simpan = async () => {
+    if (!f.uraian?.trim()) { setError('Uraian wajib diisi.'); return }
     setSaving(true); setError('')
-    const payload = { anggaran_id: anggaranId, bidang: f.bidang, uraian: f.uraian, sumber_dana: f.sumber_dana, jumlah_rencana: Number(f.jumlah_rencana || 0), keterangan: f.keterangan || null }
-    const { error: err } = isEdit
-      ? await supabase.from('rkas_belanja_item').update(payload).eq('id', editingItem.id)
-      : await supabase.from('rkas_belanja_item').insert(payload)
+    const payload = { anggaran_id: anggaranId, akun: f.akun || null, uraian: f.uraian.trim(), vol: Number(f.vol) || 0, satuan: f.satuan || null, harga: Number(f.harga) || 0, bulan: f.bulan || [] }
+    const { error: err } = editing ? await supabase.from('keu_anggaran_pendapatan').update(payload).eq('id', editing.id) : await supabase.from('keu_anggaran_pendapatan').insert(payload)
     setSaving(false)
     if (err) { setError(err.message); return }
     onSaved()
   }
-
   return (
-    <Modal open={open} onClose={onClose} title={isEdit ? 'Ubah Rencana Belanja' : 'Tambah Rencana Belanja'} width="max-w-lg">
-      <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-        {dariDka && <p className="rounded-md bg-[var(--color-navy-50)] px-3 py-2 text-xs text-[var(--color-ink)]">Item ini ditarik otomatis dari DKA Sarpras yang sudah disahkan. Anda tetap bisa menyesuaikan bidang/sumber dana bila perlu.</p>}
-        <Select label="Bidang" required value={f.bidang || ''} onChange={(e) => set('bidang', e.target.value)}>
-          {BIDANG_BELANJA_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+    <Modal open={open} onClose={onClose} title={editing ? 'Ubah Pendapatan' : 'Tambah Pendapatan'} width="max-w-xl">
+      <div className="flex flex-col gap-3">
+        <Select label="Akun pendapatan" value={f.akun || ''} onChange={(e) => set('akun', e.target.value)}>
+          {AKUN_PENDAPATAN.map((ak) => <option key={ak.kode} value={ak.kode}>{ak.kode} {ak.nama}</option>)}
         </Select>
-        <Input label="Uraian" required value={f.uraian || ''} onChange={(e) => set('uraian', e.target.value)} placeholder="Contoh: Pengadaan Meja Kursi Kelas" />
-        <Select label="Sumber Dana" required value={f.sumber_dana || ''} onChange={(e) => set('sumber_dana', e.target.value)}>
-          {SUMBER_DANA_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
-        </Select>
-        <Input label="Jumlah Rencana (Rp)" type="number" min="0" required value={f.jumlah_rencana ?? ''} onChange={(e) => set('jumlah_rencana', e.target.value)} />
-        <Textarea label="Keterangan (opsional)" rows={2} value={f.keterangan || ''} onChange={(e) => set('keterangan', e.target.value)} />
-        {error && <p className="rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-sm text-[var(--color-danger)]">{error}</p>}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" onClick={onClose}>Batal</Button>
-          <Button type="submit" disabled={saving}>{saving ? 'Menyimpan…' : 'Simpan'}</Button>
+        <Input label="Uraian" value={f.uraian || ''} onChange={(e) => set('uraian', e.target.value)} placeholder="mis. SPP siswa" />
+        <div className="grid grid-cols-3 gap-3">
+          <Input label="Volume" type="number" value={f.vol ?? ''} onChange={(e) => set('vol', e.target.value)} />
+          <Input label="Satuan" value={f.satuan || ''} onChange={(e) => set('satuan', e.target.value)} placeholder="siswa-bulan" />
+          <Input label="Harga satuan (Rp)" type="number" value={f.harga ?? ''} onChange={(e) => set('harga', e.target.value)} />
         </div>
-      </form>
+        <p className="text-right text-sm text-[var(--color-ink-soft)]">Jumlah: <b className="text-[var(--color-ink)]">{formatRupiah((Number(f.vol) || 0) * (Number(f.harga) || 0))}</b></p>
+        {error && <p className="text-sm text-[var(--color-danger)]">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose}>Batal</Button>
+          <Button onClick={simpan} disabled={saving}>{saving ? 'Menyimpan…' : 'Simpan'}</Button>
+        </div>
+      </div>
     </Modal>
   )
 }
-
 // =========================================================================
 // TAB: BUKU KAS
 // Pemasukan SPP tercatat OTOMATIS (lihat migrasi 0049 — trigger
