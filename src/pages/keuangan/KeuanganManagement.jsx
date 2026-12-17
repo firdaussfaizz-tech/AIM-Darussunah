@@ -15,7 +15,7 @@ import {
 import {
   SUMBER, grupDana, siklusDana, opsiPeriode, namaPeriode,
   STATUS_ANGGARAN, STATUS_ANGGARAN_BADGE, alokasiBos, totalPendapatan, totalBelanja, pagu,
-  num, jmlItem, cekKepatuhan, cekLarangan, grupAnggaran, akunKomp, namaAkun, namaKomp, snpKomp, KOMP,
+  num, jmlItem, cekKepatuhan, cekLarangan, grupAnggaran, akunKomp, namaAkun, namaKomp, snpKomp, SNP_LIST, KOMP,
   AKUN, AKUN_BELANJA, AKUN_PENDAPATAN, BULAN_PENDEK,
 } from '../../lib/keuanganAnggaran'
 import {
@@ -499,7 +499,7 @@ function AnggaranDetail({ unit, unitLabel, sumber, periode, siklus, canDecide, m
                 <Table columns={['Uraian', 'Volume', 'Harga', 'Jumlah', bisaUbah ? '' : null].filter((c) => c !== null)}>
                   {items.map((i) => (
                     <Tr key={i.id}>
-                      <Td>{i.uraian}{i.buku && <Badge color="navy">buku</Badge>}{cekLarangan(`${i.uraian} ${i.kegiatan || ''}`) && <span title={cekLarangan(`${i.uraian} ${i.kegiatan || ''}`)} className="ml-1 text-[var(--color-danger)]">⚠</span>}<span className="block text-[11px] text-[var(--color-ink-soft)]">{i.akun ? namaAkun(i.akun) : ''}</span></Td>
+                      <Td>{i.uraian}{i.buku && <Badge color="navy">buku</Badge>}{cekLarangan(`${i.uraian} ${i.kegiatan || ''}`) && <span title={cekLarangan(`${i.uraian} ${i.kegiatan || ''}`)} className="ml-1 text-[var(--color-danger)]">⚠</span>}<span className="block text-[11px] text-[var(--color-ink-soft)]">{i.akun ? namaAkun(i.akun) : ''}{i.snp ? ` · SNP ${i.snp}` : ''}</span></Td>
                       <Td>{num(i.vol)} {i.satuan || ''}</Td>
                       <Td>{formatRupiah(i.harga)}</Td>
                       <Td className="font-medium">{formatRupiah(jmlItem(i))}</Td>
@@ -566,19 +566,19 @@ function BelanjaModal({ open, anggaran, sumber, editing, onClose, onSaved }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
-    if (open) setF(editing ? { ...editing, bulan: editing.bulan || [] }
-      : { komp: opsiKomp[0].id, akun: opsiKomp[0].akun, uraian: '', vol: 1, satuan: '', harga: 0, bulan: [], buku: false, kegiatan: '' })
+    if (open) setF(editing ? { ...editing, bulan: editing.bulan || [], snp: editing.snp || snpKomp(editing.komp) }
+      : { komp: opsiKomp[0].id, akun: opsiKomp[0].akun, snp: snpKomp(opsiKomp[0].id), uraian: '', vol: 1, satuan: '', harga: 0, bulan: [], buku: false, kegiatan: '' })
     setError('')
   }, [open, editing]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!open) return null
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }))
-  const pilihKomp = (id) => setF((s) => ({ ...s, komp: id, akun: akunKomp(sumber, id) }))
+  const pilihKomp = (id) => setF((s) => ({ ...s, komp: id, akun: akunKomp(sumber, id), snp: snpKomp(id) }))
   const peringatan = cekLarangan(`${f.uraian || ''} ${f.kegiatan || ''}`)
 
   const simpan = async () => {
     if (!f.uraian?.trim()) { setError('Uraian wajib diisi.'); return }
     setSaving(true); setError('')
-    const payload = { anggaran_id: anggaran.id, komp: f.komp, akun: f.akun || null, uraian: f.uraian.trim(), kegiatan: f.kegiatan || null, vol: Number(f.vol) || 0, satuan: f.satuan || null, harga: Number(f.harga) || 0, bulan: f.bulan || [], buku: !!f.buku }
+    const payload = { anggaran_id: anggaran.id, komp: f.komp, akun: f.akun || null, snp: f.snp || null, uraian: f.uraian.trim(), kegiatan: f.kegiatan || null, vol: Number(f.vol) || 0, satuan: f.satuan || null, harga: Number(f.harga) || 0, bulan: f.bulan || [], buku: !!f.buku }
     const { error: err } = editing ? await supabase.from('keu_anggaran_belanja').update(payload).eq('id', editing.id) : await supabase.from('keu_anggaran_belanja').insert(payload)
     setSaving(false)
     if (err) { setError(err.message); return }
@@ -597,7 +597,12 @@ function BelanjaModal({ open, anggaran, sumber, editing, onClose, onSaved }) {
             {AKUN_BELANJA.map((ak) => <option key={ak.kode} value={ak.kode}>{ak.kode} {ak.nama}</option>)}
           </Select>
         </div>
-        {bos && snpKomp(f.komp) && <p className="rounded-md bg-[var(--color-navy-50)] px-3 py-1.5 text-xs text-[var(--color-ink)]">SNP terkait: <b>Standar {snpKomp(f.komp)}</b></p>}
+        {bos && (
+          <Select label="Standar Nasional Pendidikan (SNP)" value={f.snp || ''} onChange={(e) => set('snp', e.target.value)}>
+            <option value="">— pilih —</option>
+            {SNP_LIST.map((s) => <option key={s} value={s}>Standar {s}</option>)}
+          </Select>
+        )}
         <Input label="Uraian" value={f.uraian || ''} onChange={(e) => set('uraian', e.target.value)} placeholder="mis. Buku teks utama kurikulum" />
         {peringatan && <p className="rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-xs text-[var(--color-danger)]">⚠ Perhatikan larangan BOS: {peringatan} (Pasal 66 ayat 1).</p>}
         <div className="grid grid-cols-3 gap-3">

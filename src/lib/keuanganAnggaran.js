@@ -51,14 +51,16 @@ export const KOMP = [
   ['d', 'Asesmen dan evaluasi pembelajaran', '5-2200', 'Penilaian Pendidikan'],
   ['e', 'Administrasi kegiatan sekolah', '5-2600', 'Pengelolaan'],
   ['f', 'Pengembangan profesi guru dan tenaga kependidikan', '5-2400', 'Pendidik dan Tenaga Kependidikan'],
-  ['g', 'Langganan daya dan jasa', '5-2700', 'Pembiayaan'],
+  ['g', 'Langganan daya dan jasa', '5-2700', 'Pengelolaan'],
   ['h', 'Pemeliharaan sarana dan prasarana', '5-2800', 'Sarana dan Prasarana'],
   ['i', 'Penyediaan alat multimedia pembelajaran', '1-2300', 'Sarana dan Prasarana'],
   ['j', 'Peningkatan kompetensi keahlian (khusus SMK/SMALB)', '5-2100', 'Kompetensi Lulusan', 1],
   ['k', 'Keterserapan lulusan (khusus SMK/SMALB)', '5-2100', 'Kompetensi Lulusan', 1],
-  ['l', 'Pembayaran honor', '5-1100', 'Pendidik dan Tenaga Kependidikan'],
+  ['l', 'Pembayaran honor', '5-1100', 'Pembiayaan'],
 ].map(([id, nama, akun, snp, smk]) => ({ id, nama, akun, snp, smk: !!smk }))
 export const snpKomp = (id) => (KOMP.find((k) => k.id === id) || {}).snp || ''
+// 8 Standar Nasional Pendidikan (urutan ARKAS) — pilihan SNP per rincian.
+export const SNP_LIST = ['Kompetensi Lulusan', 'Isi', 'Proses', 'Pendidik dan Tenaga Kependidikan', 'Sarana dan Prasarana', 'Pengelolaan', 'Pembiayaan', 'Penilaian Pendidikan']
 
 // Program belanja dana pendidikan / yayasan.
 export const PROG = [
