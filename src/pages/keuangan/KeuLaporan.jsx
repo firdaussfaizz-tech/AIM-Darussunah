@@ -7,6 +7,7 @@ import { SectionCard, Button, Table, Tr, Td, Input, Select, EmptyState, FullPage
 import { formatRupiah, formatDate } from '../../lib/format'
 import { AKUN, SUMBER, grupDana, siklusDana, opsiPeriode, namaPeriode, grupAnggaran, BULAN_PENDEK, jmlItem } from '../../lib/keuanganAnggaran'
 import { KODE_JURNAL, GRUP_KAS, REF_JURNAL } from '../../lib/keuanganBukuKas'
+import { kategoriRekening } from '../../lib/arkasKode'
 import { neracaSaldo, posisiKeuangan, aktivitas, perubahanAsetNeto, arusKas, saldoKasAwal, KELOMPOK_ARUS, rencanaKasBulanan, rekapSnp, namaAkun } from '../../lib/keuanganLaporan'
 import { useUnitFilter, UnitSelect, unitParams, unitToSchoolId, hariIniISO, errMsg, Pesan, cetakElemen, unduhCSV } from './keuShared'
 
@@ -356,15 +357,15 @@ function IsiRkas({ d, sumber, bos }) {
         </SectionCard>
       )}
       <SectionCard title={bos ? 'Rincian Belanja per Komponen BOS' : 'B. Rencana Belanja per Program'}>
-        <Table columns={[bos ? 'Komp.' : 'Prog.', 'Uraian', bos ? 'SNP' : null, 'Akun', 'Volume', 'Harga', 'Jumlah'].filter((c) => c !== null)}>
+        <Table columns={[bos ? 'Komp.' : 'Prog.', bos ? 'Kode ARKAS' : null, 'Uraian', bos ? 'SNP' : null, 'Akun', 'Volume', 'Harga', 'Jumlah'].filter((c) => c !== null)}>
           {grupList.map((k) => {
             const its = d.items.filter((i) => i.komp === k.id); if (!its.length) return null
             return [
-              <Tr key={k.id}><Td className="font-semibold">{k.id}</Td><Td className="font-semibold" colSpan={bos ? 5 : 4}>{k.nama}</Td><Td className="num font-semibold">{rp(its.reduce((t, i) => t + jmlItem(i), 0))}</Td></Tr>,
-              ...its.map((i) => <Tr key={i.id}><Td /><Td className="text-[13px]">{i.uraian}</Td>{bos && <Td className="text-xs">{i.snp || '—'}</Td>}<Td className="text-xs">{i.akun}</Td><Td className="text-[13px]">{Number(i.vol)} {i.satuan || ''}</Td><Td className="num text-[13px]">{rp(i.harga)}</Td><Td className="num text-[13px]">{rp(jmlItem(i))}</Td></Tr>),
+              <Tr key={k.id}><Td className="font-semibold">{k.id}</Td><Td className="font-semibold" colSpan={bos ? 6 : 4}>{k.nama}</Td><Td className="num font-semibold">{rp(its.reduce((t, i) => t + jmlItem(i), 0))}</Td></Tr>,
+              ...its.map((i) => <Tr key={i.id}><Td />{bos && <Td className="text-xs font-mono">{i.kode_keg || '—'}</Td>}<Td className="text-[13px]">{i.uraian}{bos && i.kegiatan && i.kegiatan.toLowerCase() !== String(i.uraian || '').toLowerCase() ? <span className="block text-[10px] text-[var(--color-ink-soft)]">{i.kegiatan}</span> : null}</Td>{bos && <Td className="text-xs">{i.snp || '—'}</Td>}<Td className="text-xs">{i.akun}{bos ? <span className="block text-[10px] text-[var(--color-ink-soft)]">{kategoriRekening(i.akun)}</span> : null}</Td><Td className="text-[13px]">{Number(i.vol)} {i.satuan || ''}</Td><Td className="num text-[13px]">{rp(i.harga)}</Td><Td className="num text-[13px]">{rp(jmlItem(i))}</Td></Tr>),
             ]
           })}
-          <Tr><Td colSpan={bos ? 6 : 5} className="font-semibold">Jumlah belanja</Td><Td className="num font-semibold">{rp(totB)}</Td></Tr>
+          <Tr><Td colSpan={bos ? 7 : 5} className="font-semibold">Jumlah belanja</Td><Td className="num font-semibold">{rp(totB)}</Td></Tr>
         </Table>
       </SectionCard>
       {bos && (
@@ -412,7 +413,7 @@ function IsiLra({ d, sumber, bos, unitLabel, periode }) {
             const s = its.reduce((t, i) => { const r = R[i.id] || {}; return { a: t.a + jmlItem(i), r1: t.r1 + Number(r.real_1 || 0), r2: t.r2 + Number(r.real_2 || 0), re: t.re + Number(r.realisasi || 0), ko: t.ko + Number(r.komitmen || 0), si: t.si + Number(r.sisa || 0) } }, { a: 0, r1: 0, r2: 0, re: 0, ko: 0, si: 0 })
             return [
               <Tr key={k.id}><Td className="font-semibold">{k.id}</Td><Td className="font-semibold">{k.nama}</Td><Td className="num font-semibold">{rp(s.a)}</Td><Td className="num font-semibold">{rp(s.r1)}</Td><Td className="num font-semibold">{rp(s.r2)}</Td><Td className="num font-semibold">{rp(s.re)}</Td><Td className="font-semibold">{s.a ? Math.round((s.re / s.a) * 100) : 0}%</Td><Td className="num font-semibold">{rp(s.ko)}</Td><Td className="num font-semibold">{rp(s.si)}</Td></Tr>,
-              ...its.map((i) => { const r = R[i.id] || {}; return <Tr key={i.id}><Td /><Td className="text-[13px]">{i.uraian}{bos && i.snp ? <span className="block text-[10px] text-[var(--color-ink-soft)]">SNP {i.snp}</span> : null}</Td><Td className="num text-[13px]">{rp(jmlItem(i))}</Td><Td className="num text-[13px]">{rp(r.real_1)}</Td><Td className="num text-[13px]">{rp(r.real_2)}</Td><Td className="num text-[13px]">{rp(r.realisasi)}</Td><Td className="text-[13px]">{jmlItem(i) ? Math.round((Number(r.realisasi || 0) / jmlItem(i)) * 100) : 0}%</Td><Td className="num text-[13px]">{rp(r.komitmen)}</Td><Td className="num text-[13px]">{rp(r.sisa)}</Td></Tr> }),
+              ...its.map((i) => { const r = R[i.id] || {}; return <Tr key={i.id}><Td className="font-mono text-[11px]">{bos ? (i.kode_keg || '') : ''}</Td><Td className="text-[13px]">{i.uraian}{bos && i.snp ? <span className="block text-[10px] text-[var(--color-ink-soft)]">SNP {i.snp}</span> : null}</Td><Td className="num text-[13px]">{rp(jmlItem(i))}</Td><Td className="num text-[13px]">{rp(r.real_1)}</Td><Td className="num text-[13px]">{rp(r.real_2)}</Td><Td className="num text-[13px]">{rp(r.realisasi)}</Td><Td className="text-[13px]">{jmlItem(i) ? Math.round((Number(r.realisasi || 0) / jmlItem(i)) * 100) : 0}%</Td><Td className="num text-[13px]">{rp(r.komitmen)}</Td><Td className="num text-[13px]">{rp(r.sisa)}</Td></Tr> }),
             ]
           })}
           <Tr><Td colSpan={2} className="font-semibold">Jumlah</Td><Td className="num font-semibold">{rp(tot.ang)}</Td><Td className="num font-semibold">{rp(tot.r1)}</Td><Td className="num font-semibold">{rp(tot.r2)}</Td><Td className="num font-semibold">{rp(tot.real)}</Td><Td className="font-semibold">{tot.ang ? Math.round((tot.real / tot.ang) * 100) : 0}%</Td><Td className="num font-semibold">{rp(tot.kom)}</Td><Td /></Tr>

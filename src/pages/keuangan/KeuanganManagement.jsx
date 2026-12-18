@@ -20,6 +20,7 @@ import {
   STATUS_AJUAN, STATUS_AJUAN_BADGE, BUKTI_BELANJA, PAJAK_JENIS, SUMBER_MODUL, REF_JURNAL,
 } from '../../lib/keuanganBukuKas'
 import { useUnitFilter, unitToSchoolId, hariIniISO, ModalShell, errMsg } from './keuShared'
+import { ARKAS_BOS_AKTIF, arkasByKode, kategoriRekening } from '../../lib/arkasKode'
 import KeuDashboard from './KeuDashboard'
 import KeuLaporan from './KeuLaporan'
 import KeuPiutang from './KeuPiutang'
@@ -377,7 +378,7 @@ function AnggaranDetail({ unit, unitLabel, sumber, periode, siklus, canDecide, i
       )}
 
       {/* belanja per komponen/program */}
-      <SectionCard title={bos ? 'Rincian Belanja per Komponen BOS' : 'Rincian Belanja per Program'} description={bos ? 'Komponen a–l sesuai Pasal 42 ayat (1) Permendikdasmen 8/2026.' : 'Program belanja dana pendidikan / yayasan.'} actions={bisaUbah ? <div className="flex gap-2">
+      <SectionCard title={bos ? 'Rincian Belanja per Komponen BOS' : 'Rincian Belanja per Program'} description={bos ? 'Setiap rincian memakai Kode Kegiatan ARKAS (Kode Referensi ARKAS 4, TA 2026) — kode menentukan komponen a–l (Pasal 42 ayat 1 Permendikdasmen 8/2026) dan SNP.' : 'Program belanja dana pendidikan / yayasan.'} actions={bisaUbah ? <div className="flex gap-2">
         {schoolId !== null && <Button size="sm" variant="outline" disabled={busy} onClick={() => aksi('keu_anggaran_tarik_dka', null, null, (n) => (n ? `${n} rincian ditarik dari DKA Sarpras (usulan disahkan). Sesuaikan komponen/bulan bila perlu.` : 'Tidak ada usulan DKA disahkan yang belum ditarik untuk sumber dana & tahun ini.'))}>Tarik dari DKA</Button>}
         <Button size="sm" variant="outline" onClick={() => { setEditBelanja(null); setBelanjaOpen(true) }}><Plus className="h-4 w-4" /> Tambah</Button></div> : null}>
         {belanja.length === 0 ? <EmptyState icon={ArrowUpCircle} title="Belum ada rincian belanja" /> : (
@@ -385,13 +386,15 @@ function AnggaranDetail({ unit, unitLabel, sumber, periode, siklus, canDecide, i
             {kelompok.filter((g) => g.items.length).map(({ k, items }) => (
               <div key={k.id}>
                 <div className="mb-1 flex items-center justify-between border-b border-[var(--color-border)] pb-1">
-                  <p className="text-[13px] font-semibold text-[var(--color-ink)]">{bos ? `${k.id}. ` : `${k.id} · `}{k.nama}{bos && k.snp ? <span className="ml-2 text-[11px] font-normal text-[var(--color-ink-soft)]">· SNP {k.snp}</span> : null}</p>
+                  <p className="text-[13px] font-semibold text-[var(--color-ink)]">{bos ? `${k.id}. ` : `${k.id} · `}{k.nama}{bos && items.some((i) => !i.kode_keg) ? <span className="ml-2"><Badge color="danger">{items.filter((i) => !i.kode_keg).length} belum berkode ARKAS</Badge></span> : null}</p>
                   <p className="text-[13px] font-semibold text-[var(--color-navy)]">{formatRupiah(items.reduce((s, i) => s + jmlItem(i), 0))}</p>
                 </div>
                 <Table columns={['Uraian', 'Volume', 'Harga', 'Jumlah', bisaUbah ? '' : null].filter((c) => c !== null)}>
                   {items.map((i) => (
                     <Tr key={i.id}>
-                      <Td>{i.uraian}{i.buku && <Badge color="navy">buku</Badge>}{i.dka_usulan_item_id && <Badge color="gold">DKA</Badge>}{cekLarangan(`${i.uraian} ${i.kegiatan || ''}`) && <span title={cekLarangan(`${i.uraian} ${i.kegiatan || ''}`)} className="ml-1 text-[var(--color-danger)]">⚠</span>}<span className="block text-[11px] text-[var(--color-ink-soft)]">{i.akun ? namaAkun(i.akun) : ''}{i.snp ? ` · SNP ${i.snp}` : ''}</span></Td>
+                      <Td>{bos && (i.kode_keg ? <span className="mr-1.5 font-mono text-[12px] font-semibold text-[var(--color-navy)]">{i.kode_keg}</span> : <span className="mr-1.5"><Badge color="danger">belum berkode</Badge></span>)}{i.uraian}{i.buku && <Badge color="navy">buku</Badge>}{i.dka_usulan_item_id && <Badge color="gold">DKA</Badge>}{cekLarangan(`${i.uraian} ${i.kegiatan || ''}`) && <span title={cekLarangan(`${i.uraian} ${i.kegiatan || ''}`)} className="ml-1 text-[var(--color-danger)]">⚠</span>}
+                        {bos && i.kegiatan && i.kegiatan.toLowerCase() !== String(i.uraian || '').toLowerCase() && <span className="block text-[11px] text-[var(--color-ink-soft)]">ARKAS: {i.kegiatan}</span>}
+                        <span className="block text-[11px] text-[var(--color-ink-soft)]">{bos && i.akun ? `${kategoriRekening(i.akun)} · ` : ''}{i.akun ? namaAkun(i.akun) : ''}{i.snp ? ` · SNP ${i.snp}` : ''}</span></Td>
                       <Td>{num(i.vol)} {i.satuan || ''}</Td>
                       <Td>{formatRupiah(i.harga)}</Td>
                       <Td className="font-medium">{formatRupiah(jmlItem(i))}</Td>
@@ -455,54 +458,100 @@ function BelanjaModal({ open, anggaran, sumber, editing, onClose, onSaved }) {
   const bos = grupDana(sumber) === 'BOS'
   const opsiKomp = grupAnggaran(sumber)
   const [f, setF] = useState({})
+  const [cari, setCari] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
     if (open) setF(editing ? { ...editing, bulan: editing.bulan || [], snp: editing.snp || snpKomp(editing.komp) }
-      : { komp: opsiKomp[0].id, akun: opsiKomp[0].akun, snp: snpKomp(opsiKomp[0].id), uraian: '', vol: 1, satuan: '', harga: 0, bulan: [], buku: false, kegiatan: '' })
-    setError('')
+      : bos ? { komp: '', akun: '', snp: '', uraian: '', vol: 1, satuan: '', harga: 0, bulan: [], buku: false, kegiatan: '', kode_keg: '' }
+        : { komp: opsiKomp[0].id, akun: opsiKomp[0].akun, snp: '', uraian: '', vol: 1, satuan: '', harga: 0, bulan: [], buku: false, kegiatan: '' })
+    setCari(''); setError('')
   }, [open, editing]) // eslint-disable-line react-hooks/exhaustive-deps
+  const daftar = useMemo(() => {
+    const q = cari.trim().toLowerCase()
+    const xs = q ? ARKAS_BOS_AKTIF.filter((x) => x.kode.includes(q) || x.uraian.toLowerCase().includes(q) || x.komponen.toLowerCase().includes(q)) : ARKAS_BOS_AKTIF
+    const g = []
+    for (const x of xs) { let k = g.find((y) => y.komp === x.komp); if (!k) { k = { komp: x.komp, nama: x.komponen, list: [] }; g.push(k) } k.list.push(x) }
+    return g.sort((a, b) => (a.komp < b.komp ? -1 : 1))
+  }, [cari])
   if (!open) return null
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }))
   const pilihKomp = (id) => setF((s) => ({ ...s, komp: id, akun: akunKomp(sumber, id), snp: snpKomp(id) }))
+  const arkas = bos ? arkasByKode(f.kode_keg) : null
+  const pilihKode = (kode) => {
+    const x = arkasByKode(kode)
+    if (!x) { setF((s) => ({ ...s, kode_keg: '' })); return }
+    setF((s) => ({
+      ...s, kode_keg: x.kode, komp: x.komp, kegiatan: x.uraian,
+      snp: x.snpOpsi.includes(s.snp) ? s.snp : (x.snp || s.snp || ''),
+      akun: (s.kode_keg && s.akun && s.akun !== (arkasByKode(s.kode_keg)?.akun || akunKomp(sumber, arkasByKode(s.kode_keg)?.komp))) ? s.akun : (x.akun || akunKomp(sumber, x.komp)),
+      uraian: s.uraian?.trim() ? s.uraian : x.uraian,
+      buku: x.buku || (x.komp === 'b' ? s.buku : false),
+    }))
+  }
   const peringatan = cekLarangan(`${f.uraian || ''} ${f.kegiatan || ''}`)
 
   const simpan = async () => {
+    if (bos && !f.kode_keg) { setError('Pilih Kode Kegiatan ARKAS.'); return }
     if (!f.uraian?.trim()) { setError('Uraian wajib diisi.'); return }
+    if (bos && !f.snp) { setError('Pilih SNP untuk kegiatan ini.'); return }
     setSaving(true); setError('')
     const payload = { anggaran_id: anggaran.id, komp: f.komp, akun: f.akun || null, snp: f.snp || null, uraian: f.uraian.trim(), kegiatan: f.kegiatan || null, vol: Number(f.vol) || 0, satuan: f.satuan || null, harga: Number(f.harga) || 0, bulan: f.bulan || [], buku: !!f.buku }
+    if (bos) payload.kode_keg = f.kode_keg
     const { error: err } = editing ? await supabase.from('keu_anggaran_belanja').update(payload).eq('id', editing.id) : await supabase.from('keu_anggaran_belanja').insert(payload)
     setSaving(false)
-    if (err) { setError(err.message); return }
+    if (err) { setError(errMsg(err)); return }
     onSaved()
   }
 
   return (
     <Modal open={open} onClose={onClose} title={editing ? 'Ubah Rincian Belanja' : 'Tambah Rincian Belanja'} width="max-w-2xl">
       <div className="flex flex-col gap-3">
-        <div className="grid grid-cols-2 gap-3">
-          <Select label={bos ? 'Komponen BOS' : 'Program'} value={f.komp} onChange={(e) => pilihKomp(e.target.value)}>
-            {opsiKomp.map((k) => <option key={k.id} value={k.id}>{bos ? `${k.id}. ` : `${k.id} · `}{k.nama}</option>)}
-          </Select>
-          <Select label="Akun (bagan akun)" value={f.akun || ''} onChange={(e) => set('akun', e.target.value)}>
-            <option value="">— pilih —</option>
-            {AKUN_BELANJA.map((ak) => <option key={ak.kode} value={ak.kode}>{ak.kode} {ak.nama}</option>)}
-          </Select>
-        </div>
-        {bos && (
-          <Select label="Standar Nasional Pendidikan (SNP)" value={f.snp || ''} onChange={(e) => set('snp', e.target.value)}>
-            <option value="">— pilih —</option>
-            {SNP_LIST.map((s) => <option key={s} value={s}>Standar {s}</option>)}
+        {bos ? (
+          <div className="flex flex-col gap-2 rounded-md border border-[var(--color-border)] p-3">
+            <p className="text-[13px] font-medium text-[var(--color-ink)]">Kode Kegiatan ARKAS <span className="font-normal text-[var(--color-ink-soft)]">— menentukan komponen & SNP</span></p>
+            {editing && !editing.kode_keg && !f.kode_keg && <p className="text-xs text-[var(--color-danger)]">Rincian ini belum berkode ARKAS — pilih kode yang sesuai.</p>}
+            <Input placeholder="Cari kode atau kegiatan, mis. 03.03.19 / lomba / laptop / honor" value={cari} onChange={(e) => setCari(e.target.value)} />
+            <Select value={f.kode_keg || ''} onChange={(e) => pilihKode(e.target.value)}>
+              <option value="">— pilih kegiatan ARKAS —</option>
+              {f.kode_keg && !daftar.some((g) => g.list.some((x) => x.kode === f.kode_keg)) && arkas && <option value={arkas.kode}>{arkas.kode} · {arkas.uraian}</option>}
+              {daftar.map((g) => (
+                <optgroup key={g.komp} label={`${g.komp}. ${g.nama}`}>
+                  {g.list.map((x) => <option key={x.kode} value={x.kode}>{x.kode} · {x.uraian}</option>)}
+                </optgroup>
+              ))}
+            </Select>
+            {arkas && (
+              <div className="grid gap-1 text-[12px] text-[var(--color-ink-soft)] sm:grid-cols-2">
+                <p>Komponen: <b className="text-[var(--color-ink)]">{arkas.komp}. {namaKomp(sumber, arkas.komp)}</b></p>
+                <p>Rekening belanja: <b className="text-[var(--color-ink)]">{kategoriRekening(f.akun) || '—'}</b></p>
+              </div>
+            )}
+            {arkas && (arkas.snpOpsi.length !== 1) && (
+              <Select label={arkas.snpOpsi.length > 1 ? 'SNP (kegiatan ini boleh dua SNP)' : 'SNP (tidak ditetapkan di ARKAS — pilih)'} value={f.snp || ''} onChange={(e) => set('snp', e.target.value)}>
+                <option value="">— pilih —</option>
+                {(arkas.snpOpsi.length > 1 ? arkas.snpOpsi : SNP_LIST).map((x) => <option key={x} value={x}>Standar {x}</option>)}
+              </Select>
+            )}
+            {arkas && arkas.snpOpsi.length === 1 && <p className="text-[12px] text-[var(--color-ink-soft)]">SNP: <b className="text-[var(--color-ink)]">Standar {arkas.snp}</b></p>}
+          </div>
+        ) : (
+          <Select label="Program" value={f.komp} onChange={(e) => pilihKomp(e.target.value)}>
+            {opsiKomp.map((k) => <option key={k.id} value={k.id}>{k.id} · {k.nama}</option>)}
           </Select>
         )}
-        <Input label="Uraian" value={f.uraian || ''} onChange={(e) => set('uraian', e.target.value)} placeholder="mis. Buku teks utama kurikulum" />
+        <Select label="Akun (bagan akun)" value={f.akun || ''} onChange={(e) => set('akun', e.target.value)}>
+          <option value="">— pilih —</option>
+          {AKUN_BELANJA.map((ak) => <option key={ak.kode} value={ak.kode}>{ak.kode} {ak.nama}{bos ? ` — ${kategoriRekening(ak.kode)}` : ''}</option>)}
+        </Select>
+        <Input label="Uraian rincian" value={f.uraian || ''} onChange={(e) => set('uraian', e.target.value)} placeholder={bos ? 'Otomatis dari kegiatan ARKAS; boleh diperinci' : 'mis. Buku teks utama kurikulum'} />
         {peringatan && <p className="rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-xs text-[var(--color-danger)]">⚠ Perhatikan larangan BOS: {peringatan} (Pasal 66 ayat 1).</p>}
         <div className="grid grid-cols-3 gap-3">
           <Input label="Volume" type="number" value={f.vol ?? ''} onChange={(e) => set('vol', e.target.value)} />
           <Input label="Satuan" value={f.satuan || ''} onChange={(e) => set('satuan', e.target.value)} placeholder="paket/bulan/kali" />
           <Input label="Harga satuan (Rp)" type="number" value={f.harga ?? ''} onChange={(e) => set('harga', e.target.value)} />
         </div>
-        {bos && f.komp === 'b' && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!f.buku} onChange={(e) => set('buku', e.target.checked)} /> Termasuk penyediaan <b>buku</b> (dihitung pada batas minimal 10%)</label>}
+        {bos && f.komp === 'b' && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!f.buku} disabled={!!arkas?.buku} onChange={(e) => set('buku', e.target.checked)} /> Termasuk penyediaan <b>buku</b> (dihitung pada batas minimal 10%){arkas?.buku ? ' — otomatis dari kode' : ''}</label>}
         <div>
           <p className="mb-1 text-[13px] font-medium text-[var(--color-ink)]">Bulan rencana kas</p>
           <BulanPicker value={f.bulan} onChange={(v) => set('bulan', v)} />

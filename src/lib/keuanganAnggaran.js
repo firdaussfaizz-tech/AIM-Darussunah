@@ -134,6 +134,11 @@ export function cekKepatuhan(a, items, pend) {
     // Komponen khusus SMK/SMALB tidak boleh dipakai sekolah umum.
     for (const i of items || []) if ((KOMP.find((k) => k.id === i.komp) || {}).smk) H.push({ id: 'smk-' + i.id, ok: false, keras: true, t: `"${i.uraian}" memakai komponen khusus SMK/SMALB`, dasar: 'Pasal 42 ayat (1) huruf j dan k' })
   }
+  // Kode kegiatan ARKAS wajib untuk setiap rincian BOS/BOSK/BOSA.
+  if (bos) {
+    const tanpa = (items || []).filter((i) => !i.kode_keg).length
+    H.push({ id: 'arkas', ok: tanpa === 0, keras: true, t: tanpa ? `${tanpa} rincian belum memiliki kode kegiatan ARKAS` : 'Semua rincian memiliki kode kegiatan ARKAS', dasar: 'Kode Referensi Kegiatan ARKAS 4 (TA 2026)' })
+  }
   // Rincian kosong.
   if ((items || []).some((i) => !i.uraian || !jmlItem(i))) H.push({ id: 'kosong', ok: false, keras: true, t: 'Ada rincian tanpa uraian atau bernilai nol', dasar: 'Kelengkapan rincian' })
   return H
