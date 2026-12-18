@@ -31,7 +31,8 @@ const SARPRAS_ICONS = {
 
 // Ikon per area Keuangan (dipetakan dari slug agar lib/keuangan bebas ikon).
 const KEUANGAN_ICONS = {
-  dashboard: LayoutDashboard, rkas: ClipboardList, 'buku-kas': Wallet, laporan: FileBarChart,
+  dashboard: LayoutDashboard, rkas: ClipboardList, pengajuan: ShoppingCart, 'buku-kas': Wallet, piutang: Contact,
+  'pajak-aset': ReceiptText, 'pemantauan-bos': ShieldCheck, laporan: FileBarChart,
 }
 
 // Fitur modul Kepegawaian (Dasbor s/d Struktur Organisasi) dikelompokkan

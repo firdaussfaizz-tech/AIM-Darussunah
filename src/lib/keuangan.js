@@ -96,6 +96,8 @@ export const KEUANGAN_AREAS = [
   { slug: 'rkas', label: 'RKAS / Anggaran', kind: 'live-rkas', modul: 'keu_rkas' },
   { slug: 'pengajuan', label: 'Pengajuan Belanja', kind: 'live-pengajuan', modul: 'keu_pengajuan' },
   { slug: 'buku-kas', label: 'Buku Kas', kind: 'live-buku-kas', modul: 'keu_bukukas' },
+  { slug: 'piutang', label: 'Piutang Siswa', kind: 'live-piutang', modul: 'keu_piutang' },
+  { slug: 'pajak-aset', label: 'Pajak & Aset', kind: 'live-pajak-aset', modul: 'keu_pajak_aset' },
   { slug: 'pemantauan-bos', label: 'Pemantauan BOS', kind: 'live-pemantauan-bos', modul: 'keu_pemantauan_bos' },
   { slug: 'laporan', label: 'Laporan', kind: 'live-laporan', modul: 'keu_laporan' },
 ]

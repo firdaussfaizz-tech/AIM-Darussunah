@@ -2761,7 +2761,7 @@ function PengadaanBastModal({ open, item, schoolId, onClose, onSaved }) {
   return (
     <Modal open={open} onClose={onClose} title={`Berita Acara Serah Terima — ${item.nama_aset}`} width="max-w-lg">
       <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-        <p className="rounded-md bg-[var(--color-navy-50)] px-3 py-2 text-xs text-[var(--color-ink)]">Menyimpan BAST akan langsung menambahkan aset ini ke <b>Inventaris</b> (jumlah &amp; nilai total, kode &amp; lokasi otomatis) dan mencatatnya di <b>Penerimaan &amp; Penyaluran</b> (tersalur ke ruangan tujuan).</p>
+        <p className="rounded-md bg-[var(--color-navy-50)] px-3 py-2 text-xs text-[var(--color-ink)]">Menyimpan BAST akan langsung menambahkan aset ini ke <b>Inventaris</b> (jumlah &amp; nilai total, kode &amp; lokasi otomatis) dan mencatatnya di <b>Penerimaan &amp; Penyaluran</b> (tersalur ke ruangan tujuan). Pembayarannya otomatis menjadi <b>Pengajuan Belanja</b> di Keuangan (terpetakan ke rincian RKAS yang ditarik dari DKA); metode <b>Hibah</b> langsung diakui sebagai aset &amp; pendapatan hibah.</p>
         <div className="grid grid-cols-2 gap-3">
           <Input label="Tanggal Serah Terima" type="date" value={f.ba_serah_terima_tanggal || ''} onChange={(e) => set('ba_serah_terima_tanggal', e.target.value)} />
           <div>
@@ -3425,7 +3425,7 @@ function PemeliharaanTab({ hasFullAccess, mySchools }) {
       ) : loading ? <FullPageSpinner /> : (
         <>
           <Card className="bg-[var(--color-navy-50)]">
-            <p className="text-[13px] text-[var(--color-ink)]"><b>Alur SOP (BAB IX):</b> <b>DKA Pemeliharaan disahkan</b> → otomatis muncul di <b>Program &amp; Jadwal</b> (direncanakan) → Kepsek/pengelola <b>menjadwalkan</b> (waktu + pelaksana). <b>Pelaksanaan baru dapat dicatat setelah item dijadwalkan</b> → catat Logbook (status otomatis jadi &quot;dilaksanakan&quot;). <b>Perbaikan</b>: <b>Lapor Kerusakan</b> → <b>verifikasi</b> (kondisi aset otomatis diperbarui) → bila perlu sparepart ikuti prosedur Pengadaan → <b>Catat Perbaikan</b> (otomatis jadi &quot;selesai&quot;). <b>Otomatis:</b> kondisi &quot;sesudah&quot; memperbarui Inventaris/KIA/KIR; biaya tercatat sebagai Belanja Pemeliharaan di Buku Kas; <b>bila hasil pemeliharaan masih rusak, otomatis dibuatkan Laporan Kerusakan baru</b>.</p>
+            <p className="text-[13px] text-[var(--color-ink)]"><b>Alur SOP (BAB IX):</b> <b>DKA Pemeliharaan disahkan</b> → otomatis muncul di <b>Program &amp; Jadwal</b> (direncanakan) → Kepsek/pengelola <b>menjadwalkan</b> (waktu + pelaksana). <b>Pelaksanaan baru dapat dicatat setelah item dijadwalkan</b> → catat Logbook (status otomatis jadi &quot;dilaksanakan&quot;). <b>Perbaikan</b>: <b>Lapor Kerusakan</b> → <b>verifikasi</b> (kondisi aset otomatis diperbarui) → bila perlu sparepart ikuti prosedur Pengadaan → <b>Catat Perbaikan</b> (otomatis jadi &quot;selesai&quot;). <b>Otomatis:</b> kondisi &quot;sesudah&quot; memperbarui Inventaris/KIA/KIR; biaya otomatis menjadi <b>Pengajuan Belanja Pemeliharaan</b> di Keuangan (diverifikasi, disetujui &amp; dibayar dari RKAS; bila catatan dihapus/biaya diubah, pengajuan yang belum dibayar ikut menyesuaikan); <b>bila hasil pemeliharaan masih rusak, otomatis dibuatkan Laporan Kerusakan baru</b>.</p>
           </Card>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             <StatCard label="Program (dari DKA)" value={program.length} />
@@ -3496,7 +3496,7 @@ function PemeliharaanTab({ hasFullAccess, mySchools }) {
               </div>
             )}
           </SectionCard>
-          <SectionCard title="Logbook Pemeliharaan & Perbaikan" description="Kondisi 'sesudah' otomatis memperbarui kondisi aset di Inventaris; biaya otomatis tercatat sebagai Belanja Pemeliharaan di Buku Kas.">
+          <SectionCard title="Logbook Pemeliharaan & Perbaikan" description="Kondisi 'sesudah' otomatis memperbarui kondisi aset di Inventaris; biaya otomatis menjadi Pengajuan Belanja Pemeliharaan di Keuangan.">
             {rows.length === 0 ? (
               <EmptyState icon={Wrench} title="Belum ada catatan" description="Catat pelaksanaan pemeliharaan/perbaikan aset." />
             ) : (
@@ -4621,7 +4621,7 @@ function PenghapusanTab({ hasFullAccess, mySchools }) {
       ) : loading ? <FullPageSpinner /> : (
         <>
           <Card className="bg-[var(--color-navy-50)]">
-            <p className="text-[13px] text-[var(--color-ink)]"><b>Alur SOP (BAB X &amp; XI):</b> sekolah membuat <b>Usulan Penghapusan</b> (lampirkan aset + kondisi + nilai) → ajukan ke Yayasan → Yayasan meneliti → bila disetujui terbit <b>Surat Persetujuan + SK Penghapusan</b> → pelaksanaan: <b>Penjualan</b> (hasil disetor ke rekening Yayasan) atau <b>Hibah/Pemindahtanganan</b> (BAST). <b>Otomatis saat disahkan:</b> aset keluar dari Inventaris &amp; Buku Induk, KIR (status penggunaan) ditutup, permintaan penyaluran yang menunggu dibatalkan, dan hasil penjualan tercatat sebagai pemasukan di Buku Kas.</p>
+            <p className="text-[13px] text-[var(--color-ink)]"><b>Alur SOP (BAB X &amp; XI):</b> sekolah membuat <b>Usulan Penghapusan</b> (lampirkan aset + kondisi + nilai) → ajukan ke Yayasan → Yayasan meneliti → bila disetujui terbit <b>Surat Persetujuan + SK Penghapusan</b> → pelaksanaan: <b>Penjualan</b> (hasil disetor ke rekening Yayasan) atau <b>Hibah/Pemindahtanganan</b> (BAST). <b>Otomatis saat disahkan:</b> aset keluar dari Inventaris &amp; Buku Induk, KIR (status penggunaan) ditutup, permintaan penyaluran yang menunggu dibatalkan, aset dikeluarkan dari neraca Keuangan (beserta akumulasi penyusutan), dan hasil penjualan tercatat masuk ke rekening Yayasan.</p>
           </Card>
           <SectionCard title="Usulan Penghapusan & Pemindahtanganan" description="Sekolah mengusulkan; Yayasan menyetujui. Setelah disetujui, aset otomatis ditandai dihapus di Inventaris.">
             {rows.length === 0 ? (
@@ -4700,7 +4700,7 @@ function PenghapusanDetail({ penghapusanId, hasFullAccess, managesUnit, schoolId
           <div className="flex-1 min-w-[240px]">
             <div className="flex items-center gap-2"><h3 className="text-base font-semibold text-[var(--color-ink)]">{u.judul || 'Usulan Penghapusan'}</h3><Badge color={PENGHAPUSAN_STATUS_BADGE[status]}>{PENGHAPUSAN_STATUS_LABEL[status]}</Badge></div>
             {u.diajukan_nama && <p className="mt-1 text-xs text-[var(--color-ink-soft)]">Diajukan oleh {u.diajukan_nama}{u.diajukan_at ? ` · ${new Date(u.diajukan_at).toLocaleDateString('id-ID')}` : ''}</p>}
-            {status === 'disahkan' && <p className="mt-2 rounded-md bg-[var(--color-success-soft)] px-3 py-2 text-sm text-[var(--color-success)]">Disetujui{u.nomor_sk ? ` · SK ${u.nomor_sk}` : ''} — aset telah ditandai dihapus (keluar dari Inventaris &amp; Buku Induk), KIR/status penggunaan ditutup, dan permintaan penyaluran yang menunggu dibatalkan.{(u.cara || '').toLowerCase().startsWith('penjualan') ? ' Hasil penjualan otomatis tercatat sebagai pemasukan di Buku Kas.' : ''}</p>}
+            {status === 'disahkan' && <p className="mt-2 rounded-md bg-[var(--color-success-soft)] px-3 py-2 text-sm text-[var(--color-success)]">Disetujui{u.nomor_sk ? ` · SK ${u.nomor_sk}` : ''} — aset telah ditandai dihapus (keluar dari Inventaris &amp; Buku Induk), KIR/status penggunaan ditutup, dan permintaan penyaluran yang menunggu dibatalkan.{(u.cara || '').toLowerCase().startsWith('penjualan') ? ' Nilai aset dikeluarkan dari neraca Keuangan dan hasil penjualan tercatat masuk ke rekening Yayasan.' : ''}</p>}
             {status === 'dikembalikan' && u.catatan_yayasan && <p className="mt-2 rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-sm text-[var(--color-danger)]"><b>Catatan Yayasan:</b> {u.catatan_yayasan}</p>}
           </div>
           <div className="flex flex-wrap gap-2">

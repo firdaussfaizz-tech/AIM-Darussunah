@@ -33,12 +33,12 @@ export const AKUN = [
   ['5-2100', 'Pembelajaran dan ekstrakurikuler', 'B'], ['5-2200', 'Asesmen dan evaluasi', 'B'], ['5-2300', 'Penerimaan murid baru dan promosi', 'B'],
   ['5-2400', 'Pengembangan guru dan tenaga kependidikan', 'B'], ['5-2500', 'Perpustakaan dan buku habis pakai', 'B'], ['5-2600', 'Administrasi dan alat tulis', 'B'],
   ['5-2700', 'Langganan daya dan jasa', 'B'], ['5-2800', 'Pemeliharaan sarana dan prasarana', 'B'], ['5-2900', 'Konsumsi dan kebutuhan asrama', 'B'],
-  ['5-3000', 'Program keagamaan dan kekhasan', 'B'], ['5-4100', 'Penyusutan aset tetap', 'B'], ['5-9000', 'Beban lain', 'B'], ['5-9100', 'Administrasi bank dan pajak', 'B'],
+  ['5-3000', 'Program keagamaan dan kekhasan', 'B'], ['5-4100', 'Penyusutan aset tetap', 'B'], ['5-9000', 'Beban lain', 'B'], ['5-9100', 'Administrasi bank dan pajak', 'B'], ['5-9200', 'Keringanan dan beasiswa siswa', 'B'],
 ].map(([kode, nama, tipe]) => ({ kode, nama, tipe }))
 const AKUN_MAP = Object.fromEntries(AKUN.map((a) => [a.kode, a]))
 export const namaAkun = (k) => (AKUN_MAP[k] || {}).nama || k || '—'
 // Akun yang boleh dipakai di rincian belanja (beban operasional + aset tetap).
-export const AKUN_BELANJA = AKUN.filter((a) => (a.tipe === 'B' && a.kode !== '5-4100') || ['1-2200', '1-2300', '1-2400'].includes(a.kode))
+export const AKUN_BELANJA = AKUN.filter((a) => (a.tipe === 'B' && !['5-4100', '5-9200'].includes(a.kode)) || ['1-2200', '1-2300', '1-2400'].includes(a.kode))
 // Akun pendapatan (untuk rincian pendapatan dana pendidikan/terikat).
 export const AKUN_PENDAPATAN = AKUN.filter((a) => a.tipe === 'P')
 
@@ -90,8 +90,8 @@ export const cekLarangan = (teks) => { const m = LARANGAN.find((x) => x[0].test(
 export const BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember']
 export const BULAN_PENDEK = BULAN.map((b) => b.slice(0, 3))
 
-export const STATUS_ANGGARAN = { draf: 'Draf', diajukan: 'Menunggu telaah', ditelaah: 'Menunggu pengesahan', disahkan: 'Disahkan', diganti: 'Diganti revisi' }
-export const STATUS_ANGGARAN_BADGE = { draf: 'neutral', diajukan: 'gold', ditelaah: 'gold', disahkan: 'success', diganti: 'navy' }
+export const STATUS_ANGGARAN = { draf: 'Draf', diajukan: 'Menunggu telaah', ditelaah: 'Menunggu pengesahan', disahkan: 'Disahkan', diganti: 'Diganti revisi', dibatalkan: 'Dibatalkan Yayasan' }
+export const STATUS_ANGGARAN_BADGE = { draf: 'neutral', diajukan: 'gold', ditelaah: 'gold', disahkan: 'success', diganti: 'navy', dibatalkan: 'danger' }
 
 // ---- perhitungan ----
 export const num = (v) => Math.round(Number(v) || 0)

@@ -31,13 +31,14 @@ export function bukuKasBulan(jurnals, kasIds, ym) {
   for (const j of urut) if (j.tgl < a) saldo += deltaKas(j, kasIds)
   const saldoAwal = saldo
   const baris = []; let masuk = 0, keluar = 0
+  const dibalik = new Set(jurnals.filter((j) => j.balik_id).map((j) => j.balik_id))
   for (const j of urut) {
     if (j.tgl < a || j.tgl > z) continue
     const n = deltaKas(j, kasIds)
     if (!n) continue
     saldo += n
     if (n > 0) masuk += n; else keluar -= n
-    baris.push({ id: j.id, tgl: j.tgl, no: j.no, kode: j.kode, uraian: j.uraian + (j.pihak ? ' — ' + j.pihak : ''), masuk: n > 0 ? n : 0, keluar: n < 0 ? -n : 0, saldo, balikable: !j.balik_id })
+    baris.push({ id: j.id, tgl: j.tgl, no: j.no, kode: j.kode, ref: j.ref_tabel || null, uraian: j.uraian + (j.pihak ? ' — ' + j.pihak : ''), masuk: n > 0 ? n : 0, keluar: n < 0 ? -n : 0, saldo, balikable: !j.balik_id && j.kode !== 'KR' && !j.ref_tabel && !dibalik.has(j.id) })
   }
   return { saldoAwal, baris, masuk, keluar, saldoAkhir: saldo }
 }
@@ -57,7 +58,7 @@ export function bukuPajakBulan(jurnals, ym) {
 // ---- Pengajuan belanja (Fase 3) ----
 export const STATUS_AJUAN = {
   diajukan: 'Menunggu verifikasi', diverifikasi: 'Menunggu kepala unit', naik: 'Menunggu Yayasan',
-  disetujui: 'Siap dibayar', dibayar: 'Menunggu LPJ', selesai: 'Selesai', ditolak: 'Ditolak', dibatalkan: 'Dikoreksi',
+  disetujui: 'Siap dibayar', dibayar: 'Menunggu LPJ', selesai: 'Selesai', ditolak: 'Ditolak', dibatalkan: 'Dibatalkan',
 }
 export const STATUS_AJUAN_BADGE = {
   diajukan: 'gold', diverifikasi: 'gold', naik: 'gold', disetujui: 'navy', dibayar: 'gold', selesai: 'success', ditolak: 'danger', dibatalkan: 'neutral',
@@ -66,4 +67,25 @@ export const BUKTI_BELANJA = [
   ['siap', 'Persiapan belanja (perencanaan)'], ['banding', 'Perbandingan harga (≥2 penyedia)'], ['nego', 'Negosiasi'],
   ['sepakat', 'Kesepakatan belanja'], ['terima', 'Pemeriksaan & penerimaan barang/jasa'], ['bayar', 'Pembayaran'],
 ]
-export const PAJAK_JENIS = { PPh21: ['PPh 21', 2.5], PPh23: ['PPh 23 jasa', 2], PPh42S: ['PPh 4(2) sewa tanah/bangunan', 10], PPh42K: ['PPh 4(2) jasa konstruksi', 1.75] }
+export const PAJAK_JENIS = { PPh21: ['PPh 21', 2.5], PPh23: ['PPh 23 jasa', 2], PPh42S: ['PPh 4(2) sewa tanah/bangunan', 10], PPh42K: ['PPh 4(2) jasa konstruksi', 1.75], POTLAIN: ['Potongan non-pajak (BPJS/pinjaman → titipan)', 0] }
+
+// Asal pengajuan yang dibuat otomatis oleh modul lain.
+export const SUMBER_MODUL = {
+  dka_pengadaan: { label: 'Pengadaan DKA', warna: 'navy' },
+  aset_pemeliharaan: { label: 'Pemeliharaan Sarpras', warna: 'navy' },
+  payroll: { label: 'Penggajian', warna: 'navy' },
+}
+
+// Asal jurnal otomatis (ref_tabel) — untuk penanda di Buku Kas & laporan.
+export const REF_JURNAL = {
+  spp_tagihan: 'Tagihan SPP', spp_pembayaran: 'Pembayaran SPP', spp_reklas: 'Reklasifikasi SPP di muka',
+  up_tagihan: 'Tagihan Uang Pangkal', up_pembayaran: 'Pembayaran Uang Pangkal', buka_piutang_adj: 'Penyesuaian piutang awal',
+  pindahan: 'Saldo pindahan buku lama', pembukaan_piutang: 'Piutang awal', pembukaan_aset: 'Aset awal',
+  penyusutan: 'Penyusutan', aset_penghapusan: 'Penghapusan aset', aset_penghapusan_yys: 'Hasil penjualan aset',
+  dka_hibah: 'Hibah barang (DKA)', aset_akui: 'Pengakuan aset',
+}
+
+export const SUMBER_INTEGRASI = {
+  spp_tagihan: 'Tagihan SPP', spp_pembayaran: 'Pembayaran SPP', up_tagihan: 'Tagihan Uang Pangkal', up_pembayaran: 'Pembayaran Uang Pangkal',
+  aset_pemeliharaan: 'Pemeliharaan Sarpras', payroll: 'Penggajian', aset_penghapusan: 'Penghapusan aset', dka_pengadaan: 'Pengadaan DKA',
+}

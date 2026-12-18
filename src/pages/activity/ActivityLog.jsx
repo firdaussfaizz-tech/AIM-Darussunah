@@ -93,10 +93,19 @@ const TABLE_LABELS = {
   dka_pengadaan_proses: 'DKA — Proses Pengadaan',
   dka_pemeliharaan_item: 'DKA — Item Pemeliharaan',
   // Keuangan
-  rkas_anggaran: 'RKAS — Anggaran',
-  rkas_pendapatan_item: 'RKAS — Pendapatan',
-  rkas_belanja_item: 'RKAS — Belanja',
-  buku_kas_transaksi: 'Buku Kas',
+  rkas_anggaran: 'RKAS lama (arsip) — Anggaran',
+  rkas_pendapatan_item: 'RKAS lama (arsip) — Pendapatan',
+  rkas_belanja_item: 'RKAS lama (arsip) — Belanja',
+  buku_kas_transaksi: 'Buku Kas lama (arsip)',
+  buku_kas_transaksi_arsip: 'Buku Kas lama (arsip)',
+  keu_anggaran: 'Keuangan — RKAS / Anggaran',
+  keu_anggaran_belanja: 'Keuangan — Rincian Belanja',
+  keu_anggaran_pendapatan: 'Keuangan — Rincian Pendapatan',
+  keu_kas: 'Keuangan — Rekening Kas',
+  keu_jurnal: 'Keuangan — Jurnal',
+  keu_ajuan: 'Keuangan — Pengajuan Belanja',
+  keu_tutup: 'Keuangan — Tutup Buku',
+  keu_setelan: 'Keuangan — Setelan',
 }
 
 const ACTION_BADGE = { INSERT: 'success', UPDATE: 'gold', DELETE: 'danger' }

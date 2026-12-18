@@ -264,7 +264,7 @@ export default function PayrollRunDetail() {
         `Tetap lanjutkan Finalisasi sekarang?`
       )
       if (!lanjut) return
-    } else if (!confirm('Finalisasi periode ini? Slip gaji akan terlihat oleh pegawai dan tidak disarankan diubah lagi.')) {
+    } else if (!confirm('Finalisasi periode ini? Slip gaji akan terlihat oleh pegawai dan tidak disarankan diubah lagi.\n\nOtomatis: dibuat Pengajuan Belanja gaji per unit di modul Keuangan (bruto; potongan BPJS/pinjaman ditahan sebagai dana titipan).')) {
       return
     }
     await supabase.from('payroll_runs').update({ status: 'final' }).eq('id', id)

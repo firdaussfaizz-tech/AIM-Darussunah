@@ -68,7 +68,7 @@ export default function InventarisasiModul({ hasFullAccess, mySchools }) {
     <div className="flex flex-col gap-5">
       <UnitBar hasFullAccess={hasFullAccess} schools={schools} schoolId={schoolId} setSchoolId={setSchoolId} />
       <Card className="bg-[var(--color-navy-50)]">
-        <p className="text-[13px] text-[var(--color-ink)]"><b>SIMAS Inventarisasi (BAB VII).</b> Alur: <b>Persiapan</b> (Tim + pengesahan Yayasan) → <b>Pendataan</b> → <b>Identifikasi &amp; Verifikasi</b> (instrumen, 2 tingkat) → <b>KIA/KIR</b>, <b>Label QR</b>, <b>Dokumen &amp; Formulir</b>. Terintegrasi ke Penghapusan, Pemeliharaan, dan Buku Kas.</p>
+        <p className="text-[13px] text-[var(--color-ink)]"><b>SIMAS Inventarisasi (BAB VII).</b> Alur: <b>Persiapan</b> (Tim + pengesahan Yayasan) → <b>Pendataan</b> → <b>Identifikasi &amp; Verifikasi</b> (instrumen, 2 tingkat) → <b>KIA/KIR</b>, <b>Label QR</b>, <b>Dokumen &amp; Formulir</b>. Terintegrasi ke Penghapusan, Pemeliharaan, dan Keuangan (register aset tetap &amp; penyusutan).</p>
       </Card>
       {/* Sub-navigation */}
       <div className="flex flex-wrap gap-2">
