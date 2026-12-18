@@ -3,11 +3,17 @@ import { useAuth } from '../context/AuthContext'
 import { FullPageSpinner, EmptyState } from './ui'
 import { ShieldAlert } from 'lucide-react'
 
-export function RequireAuth({ children }) {
-  const { session, loading } = useAuth()
+// butuhPeran (default true): akun yang BELUM punya peran (login pertama, selain
+// Yayasan) diarahkan ke Pengaturan Akun untuk memilih unit & peran, lalu
+// menunggu persetujuan Yayasan. Halaman Pengaturan Akun sendiri memakai
+// butuhPeran={false}.
+export function RequireAuth({ children, butuhPeran = true }) {
+  const { session, loading, roles } = useAuth()
   const location = useLocation()
   if (loading) return <FullPageSpinner />
   if (!session) return <Navigate to="/login" replace state={{ from: location.pathname }} />
+  if (butuhPeran && roles.length === 0) return <Navigate to="/pengaturan-akun" replace />
+  if (!butuhPeran && roles.length > 0) return <Navigate to="/akun" replace />
   return children
 }
 

@@ -319,13 +319,15 @@ function Topbar({ onMenuClick }) {
       </button>
       <div className="hidden lg:block" />
       <div className="flex min-w-0 shrink-0 items-center gap-3">
-        <div className="min-w-0 text-right leading-tight">
-          <p className="truncate text-[14px] font-medium text-[var(--color-ink)]">{profile?.full_name || profile?.email}</p>
-          {primaryRole && <p className="truncate text-[12px] text-[var(--color-ink-soft)]">{ROLE_LABELS[primaryRole] || primaryRole}</p>}
-        </div>
-        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-navy)] text-sm font-semibold text-white">
-          {(profile?.full_name || profile?.email || '?').slice(0, 1).toUpperCase()}
-        </div>
+        <button onClick={() => navigate('/akun')} title="Pengaturan Akun (profil, peran, kata sandi)" className="nav-link flex min-w-0 items-center gap-3 rounded-full py-0.5 pl-2 pr-0.5 hover:bg-black/[0.04]">
+          <div className="min-w-0 text-right leading-tight">
+            <p className="truncate text-[14px] font-medium text-[var(--color-ink)]">{profile?.full_name || profile?.email}</p>
+            {primaryRole && <p className="truncate text-[12px] text-[var(--color-ink-soft)]">{ROLE_LABELS[primaryRole] || primaryRole}</p>}
+          </div>
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--color-navy)] text-sm font-semibold text-white">
+            {(profile?.full_name || profile?.email || '?').slice(0, 1).toUpperCase()}
+          </div>
+        </button>
         <button
           onClick={handleSignOut}
           className="nav-link ml-1 flex h-9 w-9 items-center justify-center rounded-full text-[var(--color-ink-soft)] hover:bg-black/[0.05] hover:text-[var(--color-danger)]"

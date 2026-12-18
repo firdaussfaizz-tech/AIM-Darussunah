@@ -1,8 +1,8 @@
 import { useEffect, useState, useCallback } from 'react'
-import { UserCog, Plus, Trash2, Link2, RefreshCw } from 'lucide-react'
+import { UserCog, Plus, Trash2, Link2, RefreshCw, UserCheck } from 'lucide-react'
 import { supabase } from '../../lib/supabaseClient'
 import { PageHeader, SectionCard, Button, Table, Tr, Td, Badge, Modal, Select, EmptyState, FullPageSpinner } from '../../components/ui'
-import { ROLE_LABELS } from '../../lib/format'
+import { ROLE_LABELS, formatDate } from '../../lib/format'
 
 // Label tingkat akses peran dinamis (0054).
 const TINGKAT_AKSES_LABEL = {
@@ -24,17 +24,21 @@ export default function UserRoles() {
   const [roleModalProfile, setRoleModalProfile] = useState(null)
   const [linkModalProfile, setLinkModalProfile] = useState(null)
   const [permModalRole, setPermModalRole] = useState(null)
+  const [permintaan, setPermintaan] = useState([])
+  const [setujuModal, setSetujuModal] = useState(null)
 
   const load = useCallback(async () => {
     setLoading(true)
-    const [{ data: p }, { data: r }, { data: s }, { data: e }, { data: rl }, { data: m }] = await Promise.all([
+    const [{ data: p }, { data: r }, { data: s }, { data: e }, { data: rl }, { data: m }, { data: pm }] = await Promise.all([
       supabase.from('profiles').select('*').order('created_at', { ascending: false }),
       supabase.from('user_roles').select('*, schools(nama, jenjang), roles!role_id(id, nama, tingkat_akses, is_admin_yayasan)'),
       supabase.from('schools').select('id, nama, jenjang').order('jenjang'),
       supabase.from('employees').select('id, nama, user_id').order('nama'),
       supabase.from('roles').select('*').eq('aktif', true).order('nama'),
       supabase.from('modules').select('*').order('urutan'),
+      supabase.from('akun_permintaan').select('*').order('created_at', { ascending: false }).limit(60),
     ])
+    setPermintaan(pm || [])
     setProfiles(p || [])
     setRoles(r || [])
     setSchools(s || [])
@@ -106,6 +110,15 @@ export default function UserRoles() {
         description="Kelola akses masuk dan peran setiap pengguna aplikasi."
         actions={<Button variant="outline" onClick={syncPeranDariJabatan} disabled={syncing}><RefreshCw className="h-4 w-4" /> {syncing ? 'Menyinkronkan…' : 'Sinkronkan Peran dari Jabatan'}</Button>}
       />
+
+      <PermintaanAkun permintaan={permintaan} profiles={profiles} userRoles={roles} rolesList={rolesList} schools={schools}
+        onSetujui={(q) => setSetujuModal(q)}
+        onTolak={async (q) => {
+          const alasan = prompt('Alasan penolakan (akan dilihat pengguna):'); if (alasan === null) return
+          const { error } = await supabase.rpc('akun_tolak', { p_id: q.id, p_alasan: alasan })
+          if (error) { alert(error.message.replace(/^.*0001: /, '')); return } load()
+        }} />
+      {setujuModal && <SetujuiModal q={setujuModal} employees={employees} rolesList={rolesList} schools={schools} onClose={() => setSetujuModal(null)} onSaved={() => { setSetujuModal(null); load() }} />}
 
       <SectionCard title="Daftar Pengguna Terdaftar" description={`${profiles.length} akun terdaftar`}>
         {profiles.length === 0 ? (
@@ -448,6 +461,124 @@ function LinkModal({ profile, employees, currentEmployeeId, onClose, onLink }) {
             {employeeId ? 'Tautkan' : 'Simpan'}
           </Button>
         </div>
+      </div>
+    </Modal>
+  )
+}
+
+// ---------------------------------------------------------------------
+// Permintaan pengaturan akun (dari pengguna) — disetujui Admin Yayasan.
+// ---------------------------------------------------------------------
+const STATUS_PERMINTAAN_BADGE = { menunggu: 'gold', disetujui: 'success', ditolak: 'danger', dibatalkan: 'neutral' }
+
+function PermintaanAkun({ permintaan, profiles, userRoles, rolesList, schools, onSetujui, onTolak }) {
+  const [riwayat, setRiwayat] = useState(false)
+  const menunggu = permintaan.filter((q) => q.status === 'menunggu')
+  const lain = permintaan.filter((q) => q.status !== 'menunggu').slice(0, 20)
+  const email = (uid) => profiles.find((p) => p.id === uid)?.email || '—'
+  const namaPeran = (id) => rolesList.find((r) => r.id === id)?.nama || 'Peran'
+  const unit = (id) => { if (!id) return 'Kantor Yayasan'; const u = schools.find((x) => x.id === id); return u ? `${u.jenjang} — ${u.nama}` : '—' }
+  const peranSekarang = (uid) => userRoles.filter((r) => r.user_id === uid).map((r) => r.roles?.nama || ROLE_LABELS[r.role] || r.role)
+  const baris = (q, aksi) => (
+    <Tr key={q.id}>
+      <Td><p className="font-medium text-[var(--color-ink)]">{q.nama}</p><p className="text-xs text-[var(--color-ink-soft)]">{email(q.user_id)} · {formatDate(q.created_at)}</p></Td>
+      <Td>{q.jenis === 'ubah' ? <Badge color="gold">Perubahan</Badge> : <Badge color="navy">Akun baru</Badge>}
+        {q.jenis === 'ubah' && <p className="mt-1 text-[11px] text-[var(--color-ink-soft)]">Sekarang: {peranSekarang(q.user_id).join(', ') || '—'}</p>}</Td>
+      <Td className="text-[13px]">{unit(q.school_id)}</Td>
+      <Td><div className="flex flex-wrap gap-1">{(q.peran || []).map((x) => <Badge key={x.role_id} color="navy">{namaPeran(x.role_id)}</Badge>)}</div>
+        {q.catatan && <p className="mt-1 text-[11px] text-[var(--color-ink-soft)]">“{q.catatan}”</p>}</Td>
+      <Td className="text-right">{aksi}</Td>
+    </Tr>
+  )
+  return (
+    <SectionCard title={`Permintaan Pengaturan Akun${menunggu.length ? ` (${menunggu.length} menunggu)` : ''}`}
+      description="Pengguna memilih sendiri unit & perannya saat login pertama (atau lewat ikon profil untuk perubahan). Setujui untuk memasang peran dan menautkan akun ke data pegawai — dibuat otomatis bila belum ada."
+      actions={lain.length ? <Button size="sm" variant="outline" onClick={() => setRiwayat((v) => !v)}>{riwayat ? 'Sembunyikan riwayat' : 'Riwayat'}</Button> : null}>
+      {menunggu.length === 0 ? <p className="text-sm text-[var(--color-ink-soft)]">Tidak ada permintaan yang menunggu.</p> : (
+        <Table columns={['Pengguna', 'Jenis', 'Unit', 'Peran diminta', '']}>
+          {menunggu.map((q) => baris(q, <div className="flex justify-end gap-2"><Button size="sm" onClick={() => onSetujui(q)}><UserCheck className="h-4 w-4" /> Tinjau &amp; Setujui</Button><button onClick={() => onTolak(q)} className="text-xs text-[var(--color-danger)] hover:underline">Tolak</button></div>))}
+        </Table>
+      )}
+      {riwayat && lain.length > 0 && (
+        <div className="mt-4">
+          <Table columns={['Pengguna', 'Jenis', 'Unit', 'Peran', 'Status']}>
+            {lain.map((q) => baris(q, <span><Badge color={STATUS_PERMINTAAN_BADGE[q.status]}>{q.status}</Badge>{q.pegawai_dibuat && <span className="block text-[10px] text-[var(--color-ink-soft)]">data pegawai dibuat</span>}{q.alasan_tolak && <span className="block text-[10px] text-[var(--color-ink-soft)]">{q.alasan_tolak}</span>}</span>))}
+          </Table>
+        </div>
+      )}
+    </SectionCard>
+  )
+}
+
+function SetujuiModal({ q, employees, rolesList, schools, onClose, onSaved }) {
+  const [saran, setSaran] = useState(null)
+  const [pegawai, setPegawai] = useState('') // id pegawai | 'baru'
+  const [peran, setPeran] = useState((q.peran || []).map((x) => x.role_id))
+  const [schoolId, setSchoolId] = useState(q.school_id || '')
+  const [saving, setSaving] = useState(false); const [error, setError] = useState('')
+  const tertautSendiri = employees.find((e) => e.user_id === q.user_id)
+
+  useEffect(() => {
+    supabase.rpc('akun_saran_pegawai', { p_id: q.id }).then(({ data }) => {
+      const list = (data || []).filter((e) => !e.user_id || e.user_id === q.user_id)
+      setSaran(list)
+      setPegawai(tertautSendiri?.id || list[0]?.id || 'baru')
+    })
+  }, [q.id, q.user_id, tertautSendiri?.id])
+
+  const pilihan = rolesList.filter((r) => !r.is_admin_yayasan)
+  const perluUnit = pilihan.some((r) => peran.includes(r.id) && r.tingkat_akses === 'manajer_unit')
+  const simpan = async () => {
+    if (!peran.length) { setError('Pilih minimal satu peran.'); return }
+    if (perluUnit && !schoolId) { setError('Peran manajer unit memerlukan unit sekolah.'); return }
+    setSaving(true); setError('')
+    const { error: e } = await supabase.rpc('akun_setujui', {
+      p_id: q.id, p_employee_id: pegawai && pegawai !== 'baru' ? pegawai : null, p_buat_pegawai: pegawai === 'baru',
+      p_peran: peran, p_school: schoolId || null,
+    })
+    setSaving(false)
+    if (e) { setError(e.message.replace(/^.*0001: /, '')); return }
+    onSaved()
+  }
+  const bebas = employees.filter((e) => !e.user_id || e.user_id === q.user_id)
+  return (
+    <Modal open onClose={onClose} title={`Setujui — ${q.nama}`} width="max-w-2xl">
+      <div className="flex flex-col gap-4">
+        <div>
+          <p className="mb-1 text-[13px] font-medium text-[var(--color-ink)]">Tautkan ke data pegawai</p>
+          {saran === null ? <p className="text-sm text-[var(--color-ink-soft)]">Mencari data yang cocok…</p> : (
+            <div className="flex flex-col gap-1 rounded-md border border-[var(--color-border)] p-3 text-sm">
+              {saran.map((e) => (
+                <label key={e.id} className="flex items-center gap-2"><input type="radio" name="peg" checked={pegawai === e.id} onChange={() => setPegawai(e.id)} />
+                  {e.nama} <Badge color={e.cocok === 'email' ? 'success' : e.cocok === 'nama' ? 'navy' : 'neutral'}>cocok {e.cocok}</Badge></label>
+              ))}
+              <label className="flex items-center gap-2"><input type="radio" name="peg" checked={pegawai === 'baru'} onChange={() => setPegawai('baru')} />
+                Buat data pegawai baru otomatis <span className="text-xs text-[var(--color-ink-soft)]">(nama, email, unit, jabatan dari peran — HR melengkapi kemudian)</span></label>
+              <div className="flex items-center gap-2">
+                <input type="radio" name="peg" checked={!!pegawai && pegawai !== 'baru' && !saran.some((e) => e.id === pegawai)} readOnly />
+                <Select containerClassName="flex-1" value={saran.some((e) => e.id === pegawai) || pegawai === 'baru' ? '' : pegawai} onChange={(ev) => ev.target.value && setPegawai(ev.target.value)}>
+                  <option value="">Pilih pegawai lain…</option>
+                  {bebas.map((e) => <option key={e.id} value={e.id}>{e.nama}</option>)}
+                </Select>
+              </div>
+            </div>
+          )}
+        </div>
+        <Select label="Unit" value={schoolId} onChange={(e) => setSchoolId(e.target.value)}>
+          <option value="">Kantor Yayasan</option>
+          {schools.map((s) => <option key={s.id} value={s.id}>{s.jenjang} — {s.nama}</option>)}
+        </Select>
+        <div>
+          <p className="mb-1 text-[13px] font-medium text-[var(--color-ink)]">Peran yang dipasang {q.jenis === 'ubah' && <span className="font-normal text-[var(--color-ink-soft)]">(menggantikan peran sekarang)</span>}</p>
+          <div className="grid gap-1 rounded-md border border-[var(--color-border)] p-3 sm:grid-cols-2">
+            {pilihan.map((r) => (
+              <label key={r.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={peran.includes(r.id)} onChange={() => setPeran((s) => (s.includes(r.id) ? s.filter((x) => x !== r.id) : [...s, r.id]))} />
+                {r.nama} <span className="text-[11px] text-[var(--color-ink-soft)]">{TINGKAT_AKSES_LABEL[r.tingkat_akses]}</span></label>
+            ))}
+          </div>
+        </div>
+        {error && <p className="rounded-md bg-[var(--color-danger-soft)] px-3 py-2 text-sm text-[var(--color-danger)]">{error}</p>}
+        <div className="flex justify-end gap-2"><Button variant="outline" onClick={onClose}>Batal</Button><Button onClick={simpan} disabled={saving}>{saving ? 'Menyimpan…' : 'Setujui'}</Button></div>
       </div>
     </Modal>
   )

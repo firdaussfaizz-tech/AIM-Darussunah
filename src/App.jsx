@@ -48,6 +48,7 @@ const RombelDetail = lazy(() => import('./pages/academic/RombelDetail'))
 const ProgresCapaianPage = lazy(() => import('./pages/academic/ProgresCapaianPage'))
 const KeuanganManagement = lazy(() => import('./pages/keuangan/KeuanganManagement'))
 const Analitik = lazy(() => import('./pages/analitik/Analitik'))
+const PengaturanAkun = lazy(() => import('./pages/users/PengaturanAkun'))
 
 export default function App() {
   return (
@@ -58,6 +59,7 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           {/* Info aset PUBLIK (dibuka saat QR label dipindai) — tanpa login. */}
           <Route path="/aset/info/:kode" element={<AsetInfo />} />
+          <Route path="/pengaturan-akun" element={<RequireAuth butuhPeran={false}><PengaturanAkun mode="awal" /></RequireAuth>} />
           {/* Halaman cetak dokumen — di luar Layout (tanpa sidebar) agar siap print/PDF. */}
           <Route path="/aset/cetak/:jenis" element={<RequireAuth><DokumenCetak /></RequireAuth>} />
           <Route path="/aset/cetak/:jenis/:id" element={<RequireAuth><DokumenCetak /></RequireAuth>} />
@@ -112,6 +114,7 @@ export default function App() {
             <Route path="keuangan" element={<Navigate to="/keuangan/dashboard" replace />} />
             <Route path="keuangan/:area" element={<KeuanganManagement />} />
             <Route path="analitik" element={<Analitik />} />
+            <Route path="akun" element={<PengaturanAkun mode="profil" />} />
           </Route>
         </Routes>
         </Suspense>
